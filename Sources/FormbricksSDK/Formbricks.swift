@@ -366,15 +366,21 @@ extension Notification.Name {
 // MARK: - SDK Core
 
 extension Formbricks {
-    static func makeLiveShell() -> SdkCoreShell {
-        SdkCoreShell(
+    /// `transport` is replaceable for tests only.
+    static func makeLiveShell(transport: SdkCoreHTTPTransport = URLSessionSdkCoreTransport()) -> SdkCoreShell {
+        let log: (LogLevel, String) -> Void = { level, message in Formbricks.log(level, message) }
+        let storage = UserDefaultsSdkCoreStorage(log: log)
+        let migration = OldSdkMigration(storage: storage, log: log)
+        return SdkCoreShell(
             dependencies: SdkCoreShell.Dependencies(
                 loadSource: { BundledSdkCore.load() },
-                storage: UserDefaultsSdkCoreStorage(log: { level, message in log(level, message) }),
-                transport: URLSessionSdkCoreTransport(),
+                storage: storage,
+                transport: transport,
                 presenter: presentSurveyManager,
-                log: { level, message in log(level, message) },
-                onWorkspaceRefreshed: postWorkspaceRefreshed))
+                log: log,
+                onWorkspaceRefreshed: postWorkspaceRefreshed,
+                oldSdkData: migration.handOver,
+                clearOldSdkUser: migration.clearOldUserKeys))
     }
 
     /// SDK Core's log lines and the shell's own go through the SDK logger, which applies the host's

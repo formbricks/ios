@@ -8,6 +8,7 @@ final class InMemorySdkCoreStorage: SdkCoreStorage {
     private let lock = NSLock()
     private var value: String?
     private var writes: [String] = []
+    private var migrated = false
 
     init(_ value: String? = nil) {
         self.value = value
@@ -22,6 +23,7 @@ final class InMemorySdkCoreStorage: SdkCoreStorage {
     func save(_ value: String) {
         lock.lock()
         self.value = value
+        migrated = true
         writes.append("save")
         lock.unlock()
     }
@@ -33,9 +35,16 @@ final class InMemorySdkCoreStorage: SdkCoreStorage {
         lock.unlock()
     }
 
+    var hasMigrationMarker: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return migrated
+    }
+
     func clear() {
         lock.lock()
         value = nil
+        migrated = false
         lock.unlock()
     }
 
@@ -256,6 +265,25 @@ enum RecordingSdkCore {
     }
 }
 
+/// A fake SDK Core a test steers: the command `send` makes it send `args.messages` to the shell, in
+/// one turn, then answer `ok`. Every other command is answered `ok`.
+enum PuppetSdkCore {
+    static let script = """
+        var formbricksSdkCore = { createSdkCore: function (host) { return { receive: function (json) {
+          var m = JSON.parse(json);
+          if (m.type === "start") {
+            host.send(JSON.stringify({ type: "ready", protocol: 1, coreVersion: "0.0.0-puppet" }));
+          } else if (m.type === "command") {
+            if (m.name === "send") {
+              m.args.messages.forEach(function (message) { host.send(JSON.stringify(message)); });
+            }
+            if (m.name === "throw") { throw new Error("thrown on purpose"); }
+            host.send(JSON.stringify({ type: "command.result", id: m.id, ok: true }));
+          }
+        } }; } };
+        """
+}
+
 /// The conformance script, a test resource copied from the monorepo build.
 enum ConformanceSdkCore {
     static func source() throws -> SdkCoreSource {
@@ -274,6 +302,7 @@ extension SdkCoreShell {
         logs: LogRecorder,
         configuration: URLSessionConfiguration = StubURLProtocol.configuration(),
         readyTimeout: TimeInterval = 10,
+        migration: OldSdkMigration? = nil,
         onWorkspaceRefreshed: @escaping () -> Void = {}
     ) -> SdkCoreShell {
         var dependencies = SdkCoreShell.Dependencies(
@@ -285,6 +314,10 @@ extension SdkCoreShell {
             onWorkspaceRefreshed: onWorkspaceRefreshed)
         dependencies.readyTimeout = readyTimeout
         dependencies.observeToCore = logs.recordToCore
+        if let migration {
+            dependencies.oldSdkData = migration.handOver
+            dependencies.clearOldSdkUser = migration.clearOldUserKeys
+        }
         return SdkCoreShell(dependencies: dependencies)
     }
 }

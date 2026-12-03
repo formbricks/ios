@@ -30,6 +30,10 @@ let package = Package(
                 .copy("SdkCore/Resources/conformance.umd.cjs"),
                 // The monorepo's committed `start` fixture for this release (shell-starts/ios-2.4.0.json).
                 .copy("SdkCore/Resources/shell-start-ios-2.4.0.json"),
+                // What the released 2.3 SDK saved in `UserDefaults.standard`, for the storage migration.
+                .copy("SdkCore/Resources/old-sdk-2.3-anonymous.plist"),
+                .copy("SdkCore/Resources/old-sdk-2.3-identified.plist"),
+                .copy("SdkCore/Resources/old-sdk-2.3-broken.plist"),
             ]
         ),
     ]

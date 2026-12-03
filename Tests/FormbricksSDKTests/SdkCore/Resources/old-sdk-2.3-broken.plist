@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>displaysKey</key>
+	<string>[{"surveyId":"survey-once","createdAt":"2026-12-03T06:59:31.966Z"},{"surveyId":"survey-multi</string>
+	<key>environmentResponseObjectKey</key>
+	<data>
+	eyJkYXRhIjp7ImRhdGEiOnsic2V0dGluZ3MiOnsicmVjb250YWN0RGF5cyI6Nywib3Zl
+	cmxheSI6Im5vbmUiLCJpZCI6ImNtNm92dmZudjAwMDNzZjBrN3ppOHIzYWMiLCJzdHls
+	aW5nIjp7ImJyYW5kQ29sb3IiOnsibGlnaHQiOiIjMTI2ZGVjIn0sImFsbG93U3R5bGVP
+	dmVyd3JpdGUiOnRydWV9LCJwbGFjZW1lbnQiOiJib3R0b21SaWdodCIsImluQXBwU3Vy
+	dmV5QnJhbmRpbmciOnRydWUsImNsaWNrT3V0c2lkZUNsb3NlIjp0cnVlfSwic3VydmV5
+	cyI6W3sicmVjb250YWN0RGF5cyI6MCwiZGlzcGxheUxpbWl0IjoxLCJsYW5ndWFnZXMi
+	OltdLCJkaXNwbGF5T3B0aW9uIjoiZGlzcGxheU11bHRpcGxlIiwiZGlzcGxheVBlcmNl
+	bnRhZ2UiOjEwMCwic3R5bGluZyI6eyJicmFuZENvbG9yIjp7ImxpZ2h0IjoiIzYwZmEw
+	ZCJ9fSwicHJvamVjdE92ZXJ3cml0ZXMiOnsiaGlnaGxpZ2h0Qm9yZGVyQ29sb3IiOiIj
+	MDBmZjAwIiwicGxhY2VtZW50IjoiY2VudGVyIiwiY2xpY2tPdXRzaWRlQ2xvc2UiOmZh
+	bHNlLCJvdmVybGF5IjoiZGFyayIsImJyYW5kQ29sb3IiOiIjZmYwMDAwIn0sImRlbGF5
+	IjowLCJzZWdtZW50Ijp7ImlkIjoiY202b3Z3NmpsMDAwaHNmMGtubjU0N3cweSIsImhh
+	c0ZpbHRlcnMiOmZhbHNlfSwiaW50ZXJhY3Rpb25SZWZyZXNoIjp7Im9uUmVzcG9uc2Ui
+	OnRydWUsIm9uRGlzcGxheSI6dHJ1ZSwib25GaW5pc2hlZCI6dHJ1ZX0sInRyaWdnZXJz
+	IjpbeyJhY3Rpb25DbGFzcyI6eyJuYW1lIjoiQ2xpY2tlZCB0aGUgZGVtbyBidXR0b24i
+	fX1dLCJpZCI6ImNtNm92dzZqNzAwMGdzZjBrZHVmNG9vNGkifV0sImFjdGlvbkNsYXNz
+	ZXMiOlt7InR5cGUiOiJjb2RlIiwibmFtZSI6IkNsaWNrZWQgdGhlIGRlbW8gYnV0dG9u
+	IiwiaWQiOiJjbTZvdzZoaHQwMDBpc2YwazM5aGJtaTVmIiwia2V5IjoiY2xpY2tfZGVt
+	b19idXR0b24ifV19LCJleHBpcmVzQXQiOjEwNzg0ODI4MTguNjQ3fX0=
+	</data>
+	<key>host.onboardingDone</key>
+	<true/>
+	<key>lastDisplayedAtKey</key>
+	<string>yesterday</string>
+	<key>responsesKey</key>
+	<array>
+		<string>survey-multiple</string>
+	</array>
+	<key>segmentsKey</key>
+	<array>
+		<string>segment-a</string>
+		<integer>7</integer>
+	</array>
+	<key>userIdKey</key>
+	<string>user-broken</string>
+	<key>workspaceResponseObjectKey</key>
+	<data>
+	eyJkYXRhIjp7ImRhdGEiOnsic2V0dGluZ3MiOnsicmVjb250YWN0RGF5cyI6Nywib3Zl
+	cmxheSI6Im5vbmUiLCJpZCI6ImNtNm92dmZudjAwMDNzZjBrN3ppOHIzYWMiLCJzdHls
+	aW5nIjp7ImJyYW5kQ29sb3IiOnsibGlnaHQiOiIjMTI2ZGVjIn0sImFsbG93U3R5bGVP
+	dmVyd3JpdGUiOnRydWV9LCJwbGFjZW1lbnQiOiJib3R0b21SaWdodCIsImluQXBwU3Vy
+	dmV5QnJhbmRpbmciOnRydWUsImNsaWNrT3V0c2lkZUNsb3NlIjp0cnVlfSwic3VydmV5
+	cyI6W3sicmVjb250YWN0RGF5cyI6MCwiZGlzcGxheUxpbWl0IjoxLCJsYW5ndWFnZXMi
+	OltdLCJkaXNwbGF5T3B0aW9uIjoiZGlzcGxheU11bHRpcGxlIiwiZGlzcGxheVBlcmNl
+	bnRhZ2UiOjEwMCwic3R5bGluZyI6eyJicmFuZENvbG9yIjp7ImxpZ2h0IjoiIzYwZmEw
+	ZCJ9fSwicHJvamVjdE92ZXJ3cml0ZXMiOnsiaGlnaGxpZ2h0Qm9yZGVyQ29sb3IiOiIj
+	MDBmZjAwIiwicGxhY2VtZW50IjoiY2VudGVyIiwiY2xpY2tPdXRzaWRlQ2xvc2UiOmZh
+	bHNlLCJvdmVybGF5IjoiZGFyayIsImJyYW5kQ29sb3IiOiIjZmYwMDAwIn0sImRlbGF5
+	IjowLCJzZWdtZW50Ijp7ImlkIjoiY202b3Z3NmpsMDAwaHNmMGtubjU0N3cweSIsImhh
+	c0ZpbHRlcnMiOmZhbHNlfSwiaW50ZXJhY3Rpb25SZWZyZXNoIjp7Im9uUmVzcG9uc2Ui
+	OnRydWUsIm9uRGlzcGxheSI6dHJ1ZSwib25GaW5pc2hlZCI6dHJ1ZX0sInRyaWdnZXJz
+	IjpbeyJhY3Rpb25DbGFzcyI6eyJuYW1lIjoiQ2xpY2tlZCB0aGUgZGVtbyBidXR0b24i
+	fX1dLCJpZCI6ImNtNm92dzZqNzAwMGdzZjBrZHVmNG9vNGkifV0sImFjdGlvbkNsYXNz
+	ZXMiOlt7InR5cGUiOiJjb2RlIiwibmFtZSI6IkNsaWNrZWQgdGhlIGRlbW8gYnV0dG9u
+	IiwiaWQiOiJjbTZvdzZoaHQwMDBpc2YwazM5aGJtaTVmIiwia2V5IjoiY2xpY2tfZGVt
+	b19idXR0b24ifV19LCJleHBpcmVzQXQiOjEwNzg0ODI4MTguNjQ3fX0=
+	</data>
+</dict>
+</plist>
