@@ -6,7 +6,8 @@ import Foundation
 enum SdkCoreStartMessage {
     static let protocolVersion = 1
     static let platform = "ios"
-    /// The shell release this code ships in; SDK Core sees it as `start.sdkVersion`.
+    /// The shell release this code ships in; SDK Core sees it as `start.sdkVersion`. Must equal the release
+    /// tag's MAJOR.MINOR.PATCH: `scripts/release/check-sdk-version.sh` fails the release otherwise.
     static let sdkVersion = "2.4.0"
 
     /// `oldSdkData` is what the released 2.3 SDK saved, handed over once (`OldSdkMigration`).
