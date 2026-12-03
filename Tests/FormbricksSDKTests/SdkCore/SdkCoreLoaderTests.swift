@@ -35,7 +35,7 @@ final class SdkCoreLoaderTests: XCTestCase {
         var fileUrl: String { "mobile.umd.cjs?v=\(sha256.prefix(12))" }
     }
 
-    private static let bundledVersion = "1.2.2-bundled"
+    private static let bundledVersion = "0.0.2-bundled"
 
     private let logs = LogRecorder()
     private var appUrl = ""
@@ -410,7 +410,7 @@ final class SdkCoreLoaderTests: XCTestCase {
 
     func testTheBundledCopyFailingAfterAFallbackBreaksTheShell() {
         bundled = SdkCoreSource(
-            code: FakeCopy(version: "x", onStart: #"throw new Error("bundled broke");"#).code, version: "1.2.2",
+            code: FakeCopy(version: "x", onStart: #"throw new Error("bundled broke");"#).code, version: "0.0.2",
             sha256: "", kind: .bundled)
         serve(FakeCopy(version: "1.3.0", onStart: #"throw new Error("download broke");"#))
         let shell = makeShell()
