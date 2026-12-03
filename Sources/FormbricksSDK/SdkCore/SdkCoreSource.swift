@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// A copy of SDK Core the shell can run: its code, the version it was published as, and where it came
-/// from, for the `SDK Core 0.0.2 (bundled), protocol 1` line.
+/// from, for the `SDK Core 0.0.3 (bundled), protocol 1` line.
 struct SdkCoreSource {
     enum Kind: String {
         case bundled
