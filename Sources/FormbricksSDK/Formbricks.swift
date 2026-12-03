@@ -366,14 +366,15 @@ extension Notification.Name {
 // MARK: - SDK Core
 
 extension Formbricks {
-    /// `transport` is replaceable for tests only.
-    static func makeLiveShell(transport: SdkCoreHTTPTransport = URLSessionSdkCoreTransport()) -> SdkCoreShell {
+    /// `transport` is replaceable for tests only; it also fetches the Loader's manifest and downloads.
+    static func makeLiveShell(transport: URLSessionSdkCoreTransport = URLSessionSdkCoreTransport()) -> SdkCoreShell {
         let log: (LogLevel, String) -> Void = { level, message in Formbricks.log(level, message) }
         let storage = UserDefaultsSdkCoreStorage(log: log)
         let migration = OldSdkMigration(storage: storage, log: log)
         return SdkCoreShell(
             dependencies: SdkCoreShell.Dependencies(
-                loadSource: { BundledSdkCore.load() },
+                loader: SdkCoreLoader(
+                    store: SdkCoreCopyStore(), fetcher: transport, bundled: { BundledSdkCore.load() }, log: log),
                 storage: storage,
                 transport: transport,
                 presenter: presentSurveyManager,

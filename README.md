@@ -95,6 +95,28 @@ Formbricks.setAppearance(.dark) // .light, .dark or .system
 
 Custom CSS configured in Formbricks needs no SDK call; it arrives with the workspace state.
 
+### How the SDK updates its targeting code
+
+The rules that decide which survey shows run as JavaScript (SDK Core) inside Apple's JavaScriptCore.
+On start the SDK reads `<appUrl>/js/sdk/mobile.json` from your Formbricks server, downloads the copy it
+names, checks its SHA-256 and keeps it in the SDK's own folder in Application Support (excluded from
+backup). A targeting fix on the server reaches your app without an app release. If the download
+fails, fails its check, or the copy doesn't start, the copy bundled inside the SDK runs instead, so an
+offline first start or an older server still works. Nothing is downloaded from anywhere but your
+`appUrl`.
+
+#### App Review notes
+
+You can paste this paragraph into the notes for App Review:
+
+> This app includes the Formbricks iOS SDK. To decide when to show a survey, the SDK downloads
+> interpreted JavaScript from our own Formbricks server (the app URL we configured) and runs it in
+> Apple's JavaScriptCore, as section 3.3.1(B) of the Apple Developer Program License Agreement allows.
+> The code doesn't change the app's primary purpose, doesn't bypass the iOS sandbox, signing or other
+> security features, and can only use the fixed set of native functions the reviewed SDK already
+> contains: storing one string, network calls to our own server, showing a survey and writing logs. A
+> copy of that code is also bundled in the app and runs when the download is unavailable.
+
 ## Development
 
 Every CI check has a `make` target, so `make check` runs them all locally. You need Xcode 26.3 and

@@ -8,18 +8,21 @@ import Foundation
 /// A message from SDK Core is handled on a later turn of that queue, never while JS is on the stack.
 ///
 /// Lifecycle:
-/// - `start` loads the bundled copy and sends `start`. Calls made before `ready` wait here, up to 100;
-///   the oldest is dropped with a warning.
-/// - A copy that throws during `start`, sends no `ready` within 10 s, or speaks another protocol is
-///   broken: the shell logs one error, every waiting call ends as `not_setup`, no survey shows, and the
-///   next `start` (the next `setup`) tries again.
+/// - `start` asks the Loader which copy to run (a downloaded one or the bundled one), starts it and
+///   sends `start`. Calls made before `ready` wait here, up to 100; the oldest is dropped with a warning.
+/// - A downloaded copy that throws during `start`, sends no `ready` within 10 s, or speaks another
+///   protocol gives way: the shell logs one error and starts the bundled copy in the same session, and
+///   the Loader deletes the downloaded one and marks its hash bad. Waiting calls go to the bundled copy.
+/// - The bundled copy failing the same way is broken: the shell logs one error, every waiting call ends
+///   as `not_setup`, no survey shows, and the next `start` (the next `setup`) tries again.
 /// - `cleanup` sends the `cleanup` command, then `stop`, and drops the engine. Calls and a `start` made
 ///   meanwhile wait for it to finish, so they reach the next engine, not the one being stopped.
 final class SdkCoreShell {
     static let workspaceRefreshedEvent = "workspace_refreshed"
 
     struct Dependencies {
-        var loadSource: () -> SdkCoreSource?
+        /// Picks the copy to run and hears how it went (`SdkCoreLoader`).
+        var loader: SdkCoreLoading
         var storage: SdkCoreStorage
         var transport: SdkCoreHTTPTransport
         var presenter: SdkCoreSurveyPresenting
@@ -52,6 +55,7 @@ final class SdkCoreShell {
     /// Bumped whenever an engine starts or goes away, so a late message or HTTP answer from an earlier
     /// engine is dropped.
     private var generation = 0
+    private var appUrl: String?
     private var appOrigin: SdkCoreOrigin?
     private var logLevel: LogLevel = .error
     private var nextCallId = 0
@@ -161,6 +165,7 @@ final class SdkCoreShell {
             startAfterCleanup = (appUrl, logLevel)
             return
         }
+        self.appUrl = appUrl
         appOrigin = SdkCoreOrigin(appUrl)
         self.logLevel = logLevel
         switch state {
@@ -171,35 +176,48 @@ final class SdkCoreShell {
         }
     }
 
+    /// Asks the Loader for a copy; calls wait meanwhile. A pick that comes back after a `cleanup` or a
+    /// shutdown is dropped.
     private func load() {
         generation += 1
         let loadGeneration = generation
         state = .loading
+        dependencies.loader.pickCopy(appUrl: appUrl ?? "") { [weak self] source in
+            guard let self else { return }
+            self.queue.async {
+                guard self.generation == loadGeneration, self.state == .loading else { return }
+                self.run(source)
+            }
+        }
+    }
 
-        guard let source = dependencies.loadSource() else {
+    private func run(_ picked: SdkCoreSource?) {
+        guard let source = picked else {
             breakDown("SDK Core could not start: the bundled copy is missing")
             return
         }
+        let runGeneration = generation
         self.source = source
+        dependencies.loader.willStart(source)
         do {
             engine = try SdkCoreEngine(
                 source: source.code, sourceName: source.name, queue: queue,
                 send: { [weak self] json in
                     guard let self else { return }
-                    self.queue.async { self.handle(json, generation: loadGeneration) }
+                    self.queue.async { self.handle(json, generation: runGeneration) }
                 },
                 onUncaughtException: { [weak self] message in
                     self?.dependencies.log(.error, "SDK Core threw: \(message)")
                 })
         } catch {
-            breakDown("SDK Core \(source.version) (\(source.kind.rawValue)) could not start: \(error)")
+            copyFailed("SDK Core \(source.version) (\(source.kind.rawValue)) could not start: \(error)")
             return
         }
 
         let timeout = DispatchWorkItem { [weak self] in
-            guard let self, self.generation == loadGeneration, self.state == .loading else { return }
+            guard let self, self.generation == runGeneration, self.state == .loading else { return }
             self.sendToCore(["type": "stop"])
-            self.breakDown(
+            self.copyFailed(
                 "SDK Core \(source.version) (\(source.kind.rawValue)) sent no ready within "
                     + "\(Int(self.dependencies.readyTimeout)) s")
         }
@@ -209,6 +227,25 @@ final class SdkCoreShell {
         sendToCore(
             SdkCoreStartMessage.make(
                 saved: dependencies.storage.read(), oldSdkData: dependencies.oldSdkData(), logLevel: logLevel))
+    }
+
+    /// The running copy failed before `ready`. A downloaded copy gives way to the bundled one, started on
+    /// the next turn of the queue so nothing of the failed engine is still on the stack; the bundled copy
+    /// failing breaks the shell.
+    private func copyFailed(_ reason: String) {
+        guard let failed = source, failed.kind == .downloaded else {
+            breakDown(reason)
+            return
+        }
+        dependencies.log(.error, "\(reason). It is removed; the bundled copy starts instead.")
+        tearDownEngine(sendStop: false)
+        source = nil
+        dependencies.loader.didFail(failed)
+        let fallbackGeneration = generation
+        queue.async {
+            guard self.generation == fallbackGeneration, self.state == .loading else { return }
+            self.run(self.dependencies.loader.bundledCopy())
+        }
     }
 
     /// The copy is unusable: one error, every waiting call ends as `not_setup`, and the next `start`
@@ -312,8 +349,10 @@ extension SdkCoreShell {
         do {
             try engine.receive(json)
         } catch {
-            if state == .loading {
-                breakDown("SDK Core \(source?.version ?? "") threw during start: \(error)")
+            if state == .loading, message["type"] as? String == "start" {
+                copyFailed(
+                    "SDK Core \(source?.version ?? "") (\(source?.kind.rawValue ?? "unknown")) threw during start: \(error)"
+                )
             } else {
                 dependencies.log(.error, "SDK Core threw: \(error)")
             }
@@ -340,13 +379,16 @@ extension SdkCoreShell {
         let expected = SdkCoreStartMessage.protocolVersion
         guard protocolVersion == expected else {
             sendToCore(["type": "stop"])
-            breakDown(
+            copyFailed(
                 "Refused SDK Core \(coreVersion) (\(kind)): protocol "
                     + "\(protocolVersion.map(String.init) ?? "missing"), this shell speaks \(expected)")
             return
         }
         state = .ready
         dependencies.log(.info, "SDK Core \(coreVersion) (\(kind)), protocol \(expected)")
+        if let source {
+            dependencies.loader.didStart(source)
+        }
         for call in calls.takeWaiting() { send(call) }
     }
 
