@@ -26,9 +26,10 @@ final class SdkCoreShell {
         var log: (LogLevel, String) -> Void
         /// `workspace_refreshed`, ok or not.
         var onWorkspaceRefreshed: () -> Void
-        /// What the released 2.3 SDK saved, for `start.oldSdkData`. Always nil until the storage
-        /// migration (ENG-7741) reads the old keys here.
+        /// What the released 2.3 SDK saved, for `start.oldSdkData`: `OldSdkMigration.handOver`.
         var oldSdkData: () -> [String: Any]? = { nil }
+        /// Runs when a `logout` or `cleanup` passes through: `OldSdkMigration.clearOldUserKeys`.
+        var clearOldSdkUser: () -> Void = {}
         var readyTimeout: TimeInterval = 10
         /// Sees every message sent to SDK Core, for tests. Messages can carry user ids and attributes,
         /// so nothing in the SDK logs them.
@@ -100,6 +101,7 @@ final class SdkCoreShell {
     /// finished; calls made before `ready` wait for it.
     func call(_ name: String, args: [String: Any] = [:], completion: ((SdkCoreCommandResult) -> Void)? = nil) {
         queue.async {
+            if name == "logout" { self.dependencies.clearOldSdkUser() }
             let call = self.makeCall(name, args: args, completion: completion)
             if self.isCleaningUp {
                 self.callsAfterCleanup.wait(call)
@@ -122,6 +124,9 @@ final class SdkCoreShell {
                 self.state = .idle
                 completion()
             case .loading, .ready:
+                // Logs the user out, as `cleanup` after a setup did in 2.3. Before any setup it never
+                // touched the user, and the Old SDK data hasn't been handed over yet.
+                self.dependencies.clearOldSdkUser()
                 self.cleanupCompletions.append(completion)
                 guard !self.isCleaningUp else { return }
                 self.isCleaningUp = true

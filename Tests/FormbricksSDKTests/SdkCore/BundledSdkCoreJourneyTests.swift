@@ -7,8 +7,8 @@ import XCTest
 /// shell (here "show once") still hold. It is not the golden journey (`e2e/`), which needs a real server
 /// and the real renderer; it proves the shell and the bundled copy work together in JavaScriptCore.
 final class BundledSdkCoreJourneyTests: XCTestCase {
-    private static let appUrl = "https://app.formbricks.test"
-    private static let workspaceId = "workspace-1"
+    static let appUrl = "https://app.formbricks.test"
+    static let workspaceId = "workspace-1"
 
     private let logs = LogRecorder()
     private let storage = InMemorySdkCoreStorage()
@@ -76,7 +76,7 @@ final class BundledSdkCoreJourneyTests: XCTestCase {
 
     // MARK: - Stub server
 
-    private static func server(_ request: URLRequest, _ body: Data) -> StubURLProtocol.Reply? {
+    static func server(_ request: URLRequest, _ body: Data) -> StubURLProtocol.Reply? {
         guard let path = request.url?.path else { return nil }
         let json = ["Content-Type": "application/json"]
         if path == "/api/v1/client/\(workspaceId)/environment" {
@@ -85,7 +85,7 @@ final class BundledSdkCoreJourneyTests: XCTestCase {
         return .init(status: 404, headers: json, body: encode(["code": "not_found", "message": "Not found"]))
     }
 
-    private static func encode(_ value: Any) -> Data {
+    static func encode(_ value: Any) -> Data {
         (try? JSONSerialization.data(withJSONObject: value)) ?? Data()
     }
 

@@ -8,22 +8,7 @@ import XCTest
 final class SdkCoreShellTests: XCTestCase {
     private static let appUrl = "https://app.formbricks.test"
 
-    /// A fake SDK Core a test steers: the command `send` makes it send `args.messages` to the shell, in
-    /// one turn, then answer `ok`. Every other command is answered `ok`.
-    private static let puppetCore = """
-        var formbricksSdkCore = { createSdkCore: function (host) { return { receive: function (json) {
-          var m = JSON.parse(json);
-          if (m.type === "start") {
-            host.send(JSON.stringify({ type: "ready", protocol: 1, coreVersion: "0.0.0-puppet" }));
-          } else if (m.type === "command") {
-            if (m.name === "send") {
-              m.args.messages.forEach(function (message) { host.send(JSON.stringify(message)); });
-            }
-            if (m.name === "throw") { throw new Error("thrown on purpose"); }
-            host.send(JSON.stringify({ type: "command.result", id: m.id, ok: true }));
-          }
-        } }; } };
-        """
+    private static let puppetCore = PuppetSdkCore.script
 
     private let logs = LogRecorder()
     private let storage = InMemorySdkCoreStorage()
@@ -76,8 +61,8 @@ final class SdkCoreShellTests: XCTestCase {
         XCTAssertEqual(mapped, ["debug", "debug", "info", "warn", "error", "error"])
     }
 
-    /// What SDK Core saved last comes back as `start.saved`, and there is no `oldSdkData` until the
-    /// storage migration (ENG-7741) supplies one.
+    /// What SDK Core saved last comes back as `start.saved`, and `oldSdkData` only comes with a migration
+    /// (`OldSdkMigrationTests`).
     func testSavedDataComesBackAtStart() throws {
         storage.save(#"{"workspaceId":"ws"}"#)
         _ = startShell()
