@@ -162,6 +162,8 @@ final class StubURLProtocol: URLProtocol {
         let status: Int
         let headers: [String: String]
         let body: Data
+        /// How long the fake server takes to answer.
+        var delay: TimeInterval = 0
     }
 
     private static let lock = NSLock()
@@ -203,8 +205,16 @@ final class StubURLProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
         }
+        guard reply.delay > 0 else {
+            deliver(response, reply.body)
+            return
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + reply.delay) { self.deliver(response, reply.body) }
+    }
+
+    private func deliver(_ response: HTTPURLResponse, _ body: Data) {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: reply.body)
+        client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -256,6 +266,25 @@ enum RecordingSdkCore {
     }
 }
 
+/// A Loader that always picks the same copy and has no bundled one to fall back to, so a failing copy
+/// breaks the shell. For tests of the shell itself; `SdkCoreLoaderTests` runs the real Loader.
+final class FixedSdkCoreLoader: SdkCoreLoading {
+    private let source: SdkCoreSource?
+
+    init(_ source: SdkCoreSource?) {
+        self.source = source
+    }
+
+    func pickCopy(appUrl: String, completion: @escaping (SdkCoreSource?) -> Void) {
+        completion(source)
+    }
+
+    func bundledCopy() -> SdkCoreSource? { nil }
+    func willStart(_ source: SdkCoreSource) {}
+    func didStart(_ source: SdkCoreSource) {}
+    func didFail(_ source: SdkCoreSource) {}
+}
+
 /// The conformance script, a test resource copied from the monorepo build.
 enum ConformanceSdkCore {
     static func source() throws -> SdkCoreSource {
@@ -277,7 +306,7 @@ extension SdkCoreShell {
         onWorkspaceRefreshed: @escaping () -> Void = {}
     ) -> SdkCoreShell {
         var dependencies = SdkCoreShell.Dependencies(
-            loadSource: { source },
+            loader: FixedSdkCoreLoader(source),
             storage: storage,
             transport: URLSessionSdkCoreTransport(configuration: configuration),
             presenter: presenter,

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A copy of SDK Core the shell can run: its code, the version it was published as, and where it came
@@ -5,6 +6,8 @@ import Foundation
 struct SdkCoreSource {
     enum Kind: String {
         case bundled
+        /// Downloaded from the app URL's server by the Loader, and checked against the manifest's hash.
+        case downloaded
         /// For tests: the conformance script and other fakes.
         case test
     }
@@ -19,8 +22,8 @@ struct SdkCoreSource {
 }
 
 /// The copy shipped inside the SDK, `Bundled/mobile.umd.cjs`, with the `{version, sha256}` it was
-/// published with in `Bundled/mobile-build.json`. It is what runs today; the Loader (ENG-7740) adds the
-/// downloaded copy and falls back to this one.
+/// published with in `Bundled/mobile-build.json`. The Loader (`SdkCoreLoader`) falls back to it whenever
+/// no downloaded copy can run.
 enum BundledSdkCore {
     static let fileName = "mobile"
     static let fileExtension = "umd.cjs"
@@ -39,5 +42,12 @@ enum BundledSdkCore {
             let info = try? JSONDecoder().decode(BuildInfo.self, from: infoData)
         else { return nil }
         return SdkCoreSource(code: code, version: info.version, sha256: info.sha256, kind: .bundled)
+    }
+}
+
+enum SdkCoreHash {
+    /// The lower-case hex SHA-256 of `data`, as the manifest and `mobile-build.json` write it.
+    static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

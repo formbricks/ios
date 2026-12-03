@@ -11,6 +11,18 @@ protocol SdkCoreHTTPTransport: AnyObject {
     func perform(_ request: URLRequest, completion: @escaping (SdkCoreHTTPOutcome) -> Void)
 }
 
+/// What a GET for the Loader came back with: a response of any status with its raw bytes, or a network
+/// error. Raw bytes, because the hash is checked on exactly what the server sent.
+enum SdkCoreFetchOutcome: Equatable {
+    case response(status: Int, body: Data)
+    case networkError
+}
+
+/// The Loader's GETs for the manifest and the SDK Core file.
+protocol SdkCoreFileFetching: AnyObject {
+    func fetch(_ url: URL, timeout: TimeInterval, completion: @escaping (SdkCoreFetchOutcome) -> Void)
+}
+
 /// An origin (`scheme://host:port`), compared the way the origin check needs: case-insensitive, with the
 /// default port filled in.
 struct SdkCoreOrigin: Equatable {
@@ -71,6 +83,21 @@ final class URLSessionSdkCoreTransport: NSObject, SdkCoreHTTPTransport, URLSessi
         let sameOrigin = SdkCoreOrigin(task.originalRequest?.url) == SdkCoreOrigin(request.url)
         // nil hands SDK Core the redirect response itself instead of following it.
         completionHandler(sameOrigin ? request : nil)
+    }
+}
+
+/// The same session, so the Loader's GETs get the same rules: no cookies, no URL cache, no redirect to
+/// another origin.
+extension URLSessionSdkCoreTransport: SdkCoreFileFetching {
+    func fetch(_ url: URL, timeout: TimeInterval, completion: @escaping (SdkCoreFetchOutcome) -> Void) {
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        session.dataTask(with: request) { data, response, error in
+            guard error == nil, let response = response as? HTTPURLResponse else {
+                completion(.networkError)
+                return
+            }
+            completion(.response(status: response.statusCode, body: data ?? Data()))
+        }.resume()
     }
 }
 

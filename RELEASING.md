@@ -19,6 +19,19 @@ stops an untested release here.
    `6.3.0-rc.1`), or leave it as `latest`.
 3. Wait for the run to go green.
 
+## Refresh the bundled SDK Core
+
+The SDK ships a copy of SDK Core that runs whenever it can't download one (offline, a server from
+before 6.3, a copy that fails its check). Before a release, refresh it from Cloud's manifest and commit
+both files it writes:
+
+```sh
+scripts/update-bundled-sdk-core.sh   # or pass another server's https://.../js/sdk/mobile.json
+```
+
+It refuses a file whose SHA-256 doesn't match the manifest. CI checks the committed file against its
+recorded hash.
+
 ## Publish
 
 1. Draft a new release in GitHub Releases on `main`.

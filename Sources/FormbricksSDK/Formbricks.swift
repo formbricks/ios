@@ -367,11 +367,14 @@ extension Notification.Name {
 
 extension Formbricks {
     static func makeLiveShell() -> SdkCoreShell {
-        SdkCoreShell(
+        let transport = URLSessionSdkCoreTransport()
+        return SdkCoreShell(
             dependencies: SdkCoreShell.Dependencies(
-                loadSource: { BundledSdkCore.load() },
+                loader: SdkCoreLoader(
+                    store: SdkCoreCopyStore(), fetcher: transport, bundled: { BundledSdkCore.load() },
+                    log: { level, message in log(level, message) }),
                 storage: UserDefaultsSdkCoreStorage(log: { level, message in log(level, message) }),
-                transport: URLSessionSdkCoreTransport(),
+                transport: transport,
                 presenter: presentSurveyManager,
                 log: { level, message in log(level, message) },
                 onWorkspaceRefreshed: postWorkspaceRefreshed))

@@ -11,6 +11,20 @@ programming concepts, and no implementation details.
 
 **Host app** — The app that embeds the SDK and calls its public API.
 
+## SDK Core
+
+**SDK Core** — The shared JavaScript that decides which survey shows, built in the Formbricks monorepo. The SDK is a shell that runs it in JavaScriptCore and does what it asks.
+
+**Protocol** — SDK Core's major version. The shell runs only copies of its own protocol.
+
+**Manifest** — The server's list of SDK Core copies, with version and SHA-256, at `<appUrl>/js/sdk/mobile.json`.
+
+**Bundled copy** — The SDK Core file shipped inside an SDK release. It runs whenever no downloaded copy can.
+
+**Stored copy** — The last downloaded SDK Core file that passed the hash check, kept on the device, one per app URL.
+
+**Loader** — The part of the shell that picks, downloads and checks SDK Core copies. It is never part of SDK Core.
+
 ## Users
 
 **User state** — What the server knows about the identified user: `userId`, `contactId`, segments, displays, responses, last display and language. Synced through `POST /user` and cached until it expires.
