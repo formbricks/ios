@@ -1,19 +1,14 @@
 import Foundation
 
 /// The storage migration (spec section 4, ENG-7625). Up to 2.3 the SDK saved its state under its own keys
-/// in the host app's `UserDefaults.standard`. At the first start after the update, while SDK Core has
-/// saved nothing yet, the shell reads those keys and hands them over once as `start.oldSdkData`; SDK Core
-/// decides what they become.
+/// in the host app's `UserDefaults.standard`. While SDK Core has saved nothing yet (`formbricks-ios` is
+/// empty and there is no migration marker), the shell hands the user's history over as
+/// `start.oldSdkData`; SDK Core decides what it becomes. An app killed before SDK Core's first save
+/// migrates again, which is harmless: the user keys are still there.
 ///
-/// - Trigger: `formbricks-ios` is empty and there is no migration marker. An app killed before SDK Core's
-///   first save migrates again on the next start, which is harmless: the user keys are still there.
-/// - Only the user's history comes over, with ISO dates. A value that doesn't decode is left out with a
-///   `warn` naming its key; the rest still comes over.
-/// - The old workspace keys are deleted (setup fetches the workspace again). The old user keys stay, so an
-///   app that rolls back to 2.3 still sees the history as it was on migration day, until a `logout` or
-///   `cleanup` passes through and clears them.
-///
-/// Only ever reads or removes keys in `UserDefaults.standard`; it never writes one.
+/// The old workspace keys are deleted (setup fetches the workspace again). The old user keys stay, so a
+/// rollback to 2.3 still sees the history, until a `logout` or `cleanup` clears them. Keys in
+/// `UserDefaults.standard` are only ever read or removed, never written.
 final class OldSdkMigration {
     /// The keys every SDK up to 2.3 saved the user under. Dates are seconds since 1970, except
     /// `displaysKey`, a JSON list whose `createdAt` values are date strings.
@@ -52,7 +47,6 @@ final class OldSdkMigration {
         return data
     }
 
-    /// For a `logout` or `cleanup`, so a rollback to 2.3 can't bring back a user who logged out.
     func clearOldUserKeys() {
         for key in UserKey.all where oldDefaults.object(forKey: key) != nil {
             oldDefaults.removeObject(forKey: key)

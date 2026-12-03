@@ -22,8 +22,7 @@ struct SdkCoreSource {
 }
 
 /// The copy shipped inside the SDK, `Bundled/mobile.umd.cjs`, with the `{version, sha256}` it was
-/// published with in `Bundled/mobile-build.json`. The Loader (`SdkCoreLoader`) falls back to it whenever
-/// no downloaded copy can run.
+/// published with in `Bundled/mobile-build.json`.
 enum BundledSdkCore {
     static let fileName = "mobile"
     static let fileExtension = "umd.cjs"

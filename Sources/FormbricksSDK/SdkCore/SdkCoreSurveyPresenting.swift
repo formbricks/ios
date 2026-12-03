@@ -5,7 +5,6 @@ enum SurveyShowEvent: Equatable {
     case displayCreated
     case responseCreated(responseId: String?)
     case finished(responseId: String?)
-    /// The respondent closed it.
     case closed
     /// It never showed, or broke while showing: the renderer failed to load or threw, or there was no
     /// window to show it in.

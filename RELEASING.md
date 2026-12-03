@@ -32,6 +32,21 @@ scripts/update-bundled-sdk-core.sh   # or pass another server's https://.../js/s
 It refuses a file whose SHA-256 doesn't match the manifest. CI checks the committed file against its
 recorded hash.
 
+## Bump the SDK version
+
+The SDK sends its version to SDK Core (`start.sdkVersion`), and the Loader forgets a bad SDK Core hash
+when that version changes. It can't come from the tag at build time, so it is a constant: before you
+publish, set `sdkVersion` in `Sources/FormbricksSDK/SdkCore/SdkCoreStartMessage.swift` to the release's
+`MAJOR.MINOR.PATCH` (`2.4.0` for both `2.4.0-rc.1` and `2.4.0`) and merge that to `main`. A new version
+also needs its `start` fixture in the monorepo (`packages/sdk-core/src/tests/shell-starts/`). Check it
+against the tag you are about to create:
+
+```sh
+bash scripts/release/check-sdk-version.sh 2.4.0
+```
+
+The release workflow runs the same check, but only after the tag is public, so run it first.
+
 ## Publish
 
 1. Draft a new release in GitHub Releases on `main`.
@@ -44,7 +59,8 @@ recorded hash.
 3. Generate the release notes. They are built from the semantic PR titles and are the changelog.
 4. Publish.
 
-There is no version bump PR: `Package.swift` carries no version, the tag is the version.
+`Package.swift` carries no version: the tag is the version. The only version in the code is the
+`sdkVersion` constant above.
 
 ## What the release workflow does
 
@@ -53,13 +69,15 @@ the tag commit, so the scripts that run are the ones that shipped with the relea
 
 | Job            | Checks                                                                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `validate-tag` | The tag is plain SemVer 2.0.0, and the release is marked as a pre-release exactly when the tag has a prerelease suffix (`scripts/release/validate-tag.sh`). |
+| `validate-tag` | The tag is plain SemVer 2.0.0, and the release is marked as a pre-release exactly when the tag has a prerelease suffix (`scripts/release/validate-tag.sh`). The tag's `MAJOR.MINOR.PATCH` equals `SdkCoreStartMessage.sdkVersion` (`scripts/release/check-sdk-version.sh`). |
 | `verify`       | `git ls-remote` sees the tag (polled for up to 10 minutes), then a scratch package resolves exactly that version through SwiftPM (`scripts/release/verify-spm-release.sh`). |
 
 ## When the run fails
 
 - **`validate-tag` failed on the tag name.** The badly named tag is already public. Do not delete it. Publish a new
   release with a correct tag (bump the patch version if needed) after QA.
+- **`validate-tag` failed on the SDK version.** The release shipped with a stale `sdkVersion`. Bump it
+  on `main` and publish a new patch release after QA.
 - **`validate-tag` failed on the pre-release flag only.** The tag is fine; correct the
   **Set as a pre-release** checkbox on the release. A re-run replays the original event and fails
   again, so `verify` never ran: run it locally with
@@ -74,5 +92,6 @@ CI runs these in the `unit-tests` job, through `make script-tests`. To run only 
 
 ```sh
 bash scripts/release/test-validate-tag.sh
+bash scripts/release/test-check-sdk-version.sh
 bash scripts/release/test-verify-spm-release.sh   # needs git and a Swift toolchain
 ```

@@ -6,7 +6,6 @@ protocol SdkCoreLoading: AnyObject {
     func pickCopy(appUrl: String, completion: @escaping (SdkCoreSource?) -> Void)
     /// The copy shipped in the SDK, for when a picked copy fails.
     func bundledCopy() -> SdkCoreSource?
-    /// Right before a copy starts.
     func willStart(_ source: SdkCoreSource)
     /// The copy sent `ready` and speaks this shell's protocol.
     func didStart(_ source: SdkCoreSource)
@@ -14,25 +13,19 @@ protocol SdkCoreLoading: AnyObject {
     func didFail(_ source: SdkCoreSource)
 }
 
-/// The Loader (spec section 5): a small part of the shell, never of SDK Core, because SDK Core can't
-/// vouch for itself and a bug in its own update code would block its own fix.
+/// The Loader (spec section 5): part of the shell, never of SDK Core, because SDK Core can't vouch for
+/// itself and a bug in its own update code would block its own fix.
 ///
-/// - First start (no stored copy): read `<appUrl>/js/sdk/mobile.json`, download the copy for this
-///   shell's protocol, check its SHA-256, store it and run it, all within `firstStartDeadline`. Any
-///   failure runs the bundled copy.
-/// - Later starts: run the stored copy only if it came from the same app URL, has this shell's
-///   protocol, passes the hash check again and isn't marked bad. Otherwise the bundled copy runs.
-/// - After `ready`, unless this start read it already: read the manifest in the background. A
-///   different hash is downloaded, checked and replaces the stored copy for the next start; there is
-///   no "is it newer?" check, so a rollback is the manifest naming an older copy. A 404 deletes the
-///   stored copy; a network error or any other status deletes nothing.
-/// - A copy that fails while starting (see `didFail`) is deleted and its hash marked bad. The crash
-///   guard writes "starting <hash>" before a stored copy starts and clears it on `ready`; a note found
-///   on the next start marks that copy bad too.
-/// - The bad hash is never downloaded again. It is forgotten when the manifest names another hash or
-///   the SDK release changes.
-/// - A hash mismatch never crashes: the file doesn't run, and an `error` names both hashes and what
-///   runs instead.
+/// - First start (nothing stored): download the manifest's copy within `firstStartDeadline`, or run the
+///   bundled copy.
+/// - Later starts run the stored copy only if it came from the same app URL, has this shell's protocol,
+///   passes the hash check again and isn't marked bad.
+/// - After `ready`, a different hash in the manifest replaces the stored copy for the next start. There
+///   is no "is it newer?" check, so a rollback is the manifest naming an older copy. A manifest 404
+///   deletes the stored copy; any other failure keeps it.
+/// - A copy that fails while starting, or whose crash-guard note (`starting`) outlived the last start,
+///   is deleted and its hash marked bad: never downloaded again until the manifest names another hash
+///   or the SDK release changes.
 ///
 /// Trust boundary: the file and its hash both come from the app URL's server over TLS, so the check
 /// catches cut-off downloads, stale or mixed CDN copies and corrupted files, not a compromised server.
@@ -55,9 +48,9 @@ final class SdkCoreLoader: SdkCoreLoading {
     private let sdkVersion: String
     private let protocolVersion = SdkCoreStartMessage.protocolVersion
 
-    /// The app URL of the latest start. Only touched on `queue`.
+    /// Only touched on `queue`.
     private var appUrl: String?
-    /// Whether this start read the manifest already, so `ready` doesn't read it a second time.
+    /// So `ready` doesn't read the manifest a second time.
     private var readManifestThisStart = false
 
     init(
@@ -135,7 +128,7 @@ final class SdkCoreLoader: SdkCoreLoading {
             guard let self, pick.isPending else { return }
             self.log(
                 .warning,
-                "SDK Core could not be downloaded within \(Self.seconds(self.limits.firstStartDeadline)); "
+                "SDK Core could not be downloaded within \(Int(self.limits.firstStartDeadline.rounded(.up))) s; "
                     + "the bundled copy runs instead")
             pick.finish(self.bundled())
         }
@@ -213,10 +206,6 @@ final class SdkCoreLoader: SdkCoreLoading {
         }
         guard let info = store.copyInfo(for: update.appUrl) else { return "the bundled copy stays in use" }
         return "the stored SDK Core \(info.version) stays in use"
-    }
-
-    private static func seconds(_ interval: TimeInterval) -> String {
-        "\(Int(interval.rounded(.up))) s"
     }
 }
 

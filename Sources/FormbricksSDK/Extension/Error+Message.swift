@@ -2,10 +2,6 @@ import Foundation
 
 extension Error {
     public var message: String {
-        if let error = self as? RuntimeError {
-            return error.message
-        }
-
         if let error = self as? FormbricksAPIClientError {
             return error.errorDescription
         }

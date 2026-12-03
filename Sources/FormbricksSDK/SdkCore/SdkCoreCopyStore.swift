@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the Loader knows about the stored copy: where it came from and what the manifest said about it.
+/// `copy.json`: where the stored copy came from and what the manifest said about it.
 struct SdkCoreStoredCopy: Codable, Equatable {
     let appUrl: String
     let protocolVersion: Int

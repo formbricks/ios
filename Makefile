@@ -77,5 +77,6 @@ script-tests:
 	scripts/tests/simulator-destination-test.sh
 	scripts/tests/update-bundled-sdk-core-test.sh
 	bash scripts/release/test-validate-tag.sh
+	bash scripts/release/test-check-sdk-version.sh
 	bash scripts/release/test-verify-spm-release.sh
 	set -e; for test in e2e/*/test/*.sh; do echo "$$test"; "$$test"; done
