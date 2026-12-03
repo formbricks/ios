@@ -29,8 +29,6 @@ enum SdkCoreStartMessage {
         return message
     }
 
-    /// The iOS log setting as SDK Core's `logLevel`: verbose/debug → debug, info → info,
-    /// warning → warn, error/none → error.
     static func coreLogLevel(_ level: LogLevel) -> String {
         switch level {
         case .verbose, .debug: return "debug"

@@ -1,11 +1,8 @@
 import Foundation
 import JavaScriptCore
 
-/// One copy of SDK Core running in a bare JavaScriptCore context.
-///
-/// The context holds only the JS language plus `setTimeout` and `clearTimeout`, which this class adds
-/// (spec section 3, "Runtime baseline"). JavaScriptCore itself adds a `console` on newer systems; it is
-/// removed, so SDK Core can never come to rely on something only one platform has.
+/// One copy of SDK Core in a bare JavaScriptCore context: the JS language plus the `setTimeout` and
+/// `clearTimeout` added here (spec section 3, "Runtime baseline").
 ///
 /// Every method must be called on `queue`, and timers fire on it too: a `JSContext` is not meant to be
 /// entered from two threads at once, and SDK Core expects `receive` and `send` on one serial thread.
@@ -25,8 +22,8 @@ final class SdkCoreEngine {
         }
     }
 
-    /// Globals a bare engine must not have (the conformance check `baseline.globals`). Only `console`
-    /// exists in JavaScriptCore today; the rest are removed too, in case a later version adds one.
+    /// Removed so SDK Core can never rely on something only one platform has (conformance check
+    /// `baseline.globals`). JavaScriptCore has only `console` today; the rest guard later versions.
     private static let globalsOutsideTheBaseline = [
         "console", "setInterval", "clearInterval", "setImmediate", "queueMicrotask", "structuredClone",
         "fetch", "XMLHttpRequest", "URL", "URLSearchParams", "crypto", "TextEncoder", "TextDecoder",
@@ -38,7 +35,6 @@ final class SdkCoreEngine {
     private var timers: [Int: DispatchWorkItem] = [:]
     private var nextTimerId = 0
     private var isStopped = false
-    /// The last exception JS threw, read and cleared after each call into JS.
     private var pendingException: String?
     private let onUncaughtException: (String) -> Void
 
@@ -93,7 +89,7 @@ final class SdkCoreEngine {
         receiveFunction = receive
     }
 
-    /// Hands one JSON message to SDK Core. Throws what SDK Core threw, if anything.
+    /// Throws what SDK Core threw, if anything.
     func receive(_ json: String) throws {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !isStopped, let receiveFunction else { return }
@@ -101,7 +97,6 @@ final class SdkCoreEngine {
         try throwPendingException()
     }
 
-    /// Cancels every timer and drops SDK Core. Nothing runs in this engine afterwards.
     func stop() {
         dispatchPrecondition(condition: .onQueue(queue))
         isStopped = true

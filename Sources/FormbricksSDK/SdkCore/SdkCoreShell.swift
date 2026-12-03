@@ -1,27 +1,18 @@
 import Foundation
 
-/// The iOS shell around SDK Core (spec sections 3, 5 and 7). It runs SDK Core in JavaScriptCore and does
-/// only what SDK Core asks: save a string, make an HTTP call to the app URL's origin, show a survey and
-/// write a log line. Every rule about surveys, users and the workspace lives in SDK Core.
+/// The iOS shell around SDK Core (spec sections 3, 5 and 7): it runs SDK Core in JavaScriptCore and does
+/// only what SDK Core asks. Every rule about surveys, users and the workspace lives in SDK Core.
 ///
-/// All state lives on `queue`, one serial queue: `receive` is called from it and `send` arrives on it.
-/// A message from SDK Core is handled on a later turn of that queue, never while JS is on the stack.
+/// All state lives on `queue`. A message from SDK Core is handled on a later turn of it, never while JS
+/// is on the stack.
 ///
-/// Lifecycle:
-/// - `start` asks the Loader which copy to run (a downloaded one or the bundled one), starts it and
-///   sends `start`. Calls made before `ready` wait here, up to 100; the oldest is dropped with a warning.
-/// - A downloaded copy that throws during `start`, sends no `ready` within 10 s, or speaks another
-///   protocol gives way: the shell logs one error and starts the bundled copy in the same session, and
-///   the Loader deletes the downloaded one and marks its hash bad. Waiting calls go to the bundled copy.
-/// - The bundled copy failing the same way is broken: the shell logs one error, every waiting call ends
-///   as `not_setup`, no survey shows, and the next `start` (the next `setup`) tries again.
-/// - `cleanup` sends the `cleanup` command, then `stop`, and drops the engine. Calls and a `start` made
-///   meanwhile wait for it to finish, so they reach the next engine, not the one being stopped.
+/// A downloaded copy that throws during `start`, sends no `ready` in time or speaks another protocol
+/// gives way to the bundled copy in the same session, and waiting calls go to it. The bundled copy
+/// failing leaves the shell `broken`, without surveys, until the next `start`.
 final class SdkCoreShell {
     static let workspaceRefreshedEvent = "workspace_refreshed"
 
     struct Dependencies {
-        /// Picks the copy to run and hears how it went (`SdkCoreLoader`).
         var loader: SdkCoreLoading
         var storage: SdkCoreStorage
         var transport: SdkCoreHTTPTransport
@@ -29,9 +20,9 @@ final class SdkCoreShell {
         var log: (LogLevel, String) -> Void
         /// `workspace_refreshed`, ok or not.
         var onWorkspaceRefreshed: () -> Void
-        /// What the released 2.3 SDK saved, for `start.oldSdkData`: `OldSdkMigration.handOver`.
+        /// `start.oldSdkData`: `OldSdkMigration.handOver`.
         var oldSdkData: () -> [String: Any]? = { nil }
-        /// Runs when a `logout` or `cleanup` passes through: `OldSdkMigration.clearOldUserKeys`.
+        /// On `logout` and `cleanup`: `OldSdkMigration.clearOldUserKeys`.
         var clearOldSdkUser: () -> Void = {}
         var readyTimeout: TimeInterval = 10
         /// Sees every message sent to SDK Core, for tests. Messages can carry user ids and attributes,
@@ -64,7 +55,7 @@ final class SdkCoreShell {
     private lazy var surveys = SdkCoreSurveyShows(
         presenter: dependencies.presenter, queue: queue, send: { [unowned self] in self.sendToCore($0) })
     private lazy var http = SdkCoreHTTPBridge(transport: dependencies.transport, log: dependencies.log)
-    /// One handler per message type SDK Core sends (protocol 1). Unknown types are ignored.
+    /// Per message type SDK Core sends; unknown types are ignored.
     private lazy var messageHandlers: [String: ([String: Any]) -> Void] = [
         "ready": { [unowned self] in self.handleReady($0) },
         "storage.save": { [unowned self] in
@@ -142,8 +133,7 @@ final class SdkCoreShell {
         }
     }
 
-    /// Stops SDK Core at once, as an app that quits does. Saved data stays. For tests, which restart the
-    /// shell on the same storage.
+    /// Stops SDK Core at once, as a quitting app does; saved data stays. For tests.
     func shutDown() {
         queue.sync {
             tearDownEngine(sendStop: true)
@@ -176,8 +166,7 @@ final class SdkCoreShell {
         }
     }
 
-    /// Asks the Loader for a copy; calls wait meanwhile. A pick that comes back after a `cleanup` or a
-    /// shutdown is dropped.
+    /// A pick that comes back after a `cleanup` or a shutdown is dropped.
     private func load() {
         generation += 1
         let loadGeneration = generation
@@ -229,9 +218,8 @@ final class SdkCoreShell {
                 saved: dependencies.storage.read(), oldSdkData: dependencies.oldSdkData(), logLevel: logLevel))
     }
 
-    /// The running copy failed before `ready`. A downloaded copy gives way to the bundled one, started on
-    /// the next turn of the queue so nothing of the failed engine is still on the stack; the bundled copy
-    /// failing breaks the shell.
+    /// Before `ready`. The bundled copy starts on the next turn of the queue, so nothing of the failed
+    /// engine is still on the stack.
     private func copyFailed(_ reason: String) {
         guard let failed = source, failed.kind == .downloaded else {
             breakDown(reason)
@@ -248,8 +236,7 @@ final class SdkCoreShell {
         }
     }
 
-    /// The copy is unusable: one error, every waiting call ends as `not_setup`, and the next `start`
-    /// tries again. The app carries on without surveys.
+    /// No copy runs; the next `start` tries again.
     private func breakDown(_ reason: String) {
         dependencies.log(.error, "\(reason). Surveys stay off until the next setup.")
         tearDownEngine(sendStop: false)

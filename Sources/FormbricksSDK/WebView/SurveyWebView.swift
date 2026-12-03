@@ -12,7 +12,6 @@ struct SurveyWebView: UIViewRepresentable {
     weak var traitSource: UITraitEnvironment?
     /// Only set for a no-overlay survey — see `FormbricksView`.
     var layoutRelay: SurveyLayoutRelay?
-    /// Where the page's events go — see `FormbricksViewModel.onEvent`.
     var onEvent: (SurveyShowEvent) -> Void = { _ in }
 
     /// Assemble the WKWebView with the necessary configuration.
@@ -257,9 +256,7 @@ final class JsMessageHandler: NSObject, WKScriptMessageHandler {
         }
     }
 
-    /// Acts on one decoded message from the survey. `data` is the raw payload, for events that
-    /// carry more than their name. Displays, responses and segment refreshes are SDK Core's business:
-    /// the page's events go to it as they are.
+    /// `data` is the raw payload, for events that carry more than their name.
     private func handle(_ message: JsMessageData, data: Data, body: String) {
         switch message.event {
         case .onResponseCreated:

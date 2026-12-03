@@ -4,9 +4,7 @@ import Foundation
 /// that only writes what SDK Core sends in `storage.save` and `storage.remove`.
 protocol SdkCoreStorage: AnyObject {
     func read() -> String?
-    /// Also writes the migration marker, the first time.
     func save(_ value: String)
-    /// Removes the saved string only; the migration marker stays.
     func remove()
     /// Whether SDK Core has saved here before: then Old SDK data was handed over already, or there was none.
     var hasMigrationMarker: Bool { get }

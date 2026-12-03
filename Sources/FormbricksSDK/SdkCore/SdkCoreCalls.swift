@@ -10,7 +10,6 @@ enum SdkCoreCommandResult: Equatable {
     static let droppedCode = "dropped"
 }
 
-/// One public method call on its way to SDK Core as a `command`.
 struct SdkCoreCall {
     let id: String
     let name: String
@@ -36,8 +35,6 @@ final class SdkCoreCalls {
     init(log: @escaping (LogLevel, String) -> Void) {
         self.log = log
     }
-
-    var isEmpty: Bool { waiting.isEmpty && inFlight.isEmpty }
 
     func wait(_ call: SdkCoreCall) {
         waiting.append(call)
@@ -67,7 +64,6 @@ final class SdkCoreCalls {
         inFlight.removeValue(forKey: id)
     }
 
-    /// Ends every call, waiting or in flight, with `code`.
     func failAll(code: String, message: String) {
         let calls = takeWaiting() + Array(inFlight.values)
         inFlight = [:]

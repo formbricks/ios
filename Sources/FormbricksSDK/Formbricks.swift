@@ -19,7 +19,6 @@ extension Notification.Name {
 /// the public error types, which it logs.
 @objc(Formbricks) public class Formbricks: NSObject {
 
-    static internal var appUrl: String?
     static internal var workspaceId: String?
     /// Backward-compatible alias for `workspaceId`.
     @available(
@@ -77,7 +76,6 @@ extension Notification.Name {
             return
         }
 
-        self.appUrl = config.appUrl
         self.workspaceId = config.workspaceId
         self.logger?.logLevel = config.logLevel
 
@@ -120,7 +118,6 @@ extension Notification.Name {
     /// ```
     @objc public static func setUserId(_ userId: String) {
         guard requireInitialized() else { return }
-        // SDK Core skips the same id, and logs out first (Embedded Data included) for a different one.
         send("setUserId", ["userId": userId])
     }
 
@@ -328,7 +325,6 @@ extension Notification.Name {
     /// ```
     @objc public static func logout() {
         guard requireInitialized() else { return }
-        // SDK Core clears Embedded Data with the user, so the next user never gets the last one's.
         send("logout")
     }
 
@@ -351,7 +347,6 @@ extension Notification.Name {
         // The SDK reads as not set up from here on, so a `setup` right after this starts afresh; the
         // shell holds it back until SDK Core has finished cleaning up and stopped.
         isInitialized = false
-        appUrl = nil
         workspaceId = nil
         language = "default"
         shell.cleanup(waitForOperations: waitForOperations) {
@@ -384,8 +379,7 @@ extension Formbricks {
                 clearOldSdkUser: migration.clearOldUserKeys))
     }
 
-    /// SDK Core's log lines and the shell's own go through the SDK logger, which applies the host's
-    /// log level once more.
+    /// SDK Core's log lines and the shell's own, filtered again by the host's log level.
     static func log(_ level: LogLevel, _ message: String) {
         switch level {
         case .verbose: logger?.verbose(message)
@@ -428,12 +422,11 @@ extension Formbricks {
         if let configLanguage = config.attributes?["language"]?.stringValue {
             language = configLanguage
         } else if language != "default" {
-            // `setLanguage` before setup is kept and applied now, as it always was.
             send("setLanguage", ["language": language])
         }
     }
 
-    /// Logs the not-set-up error the way every method did before SDK Core. False when not set up.
+    /// False, after logging the not-set-up error, when the SDK is not set up.
     fileprivate static func requireInitialized() -> Bool {
         guard isInitialized else {
             logger?.error(FormbricksSDKError(type: .sdkIsNotInitialized).message)

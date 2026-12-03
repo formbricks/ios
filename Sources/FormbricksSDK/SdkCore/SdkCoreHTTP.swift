@@ -1,6 +1,5 @@
 import Foundation
 
-/// What an HTTP call SDK Core asked for came back with: a response of any status, or a network error.
 enum SdkCoreHTTPOutcome: Equatable {
     case response(status: Int, headers: [String: String], body: String)
     case networkError
@@ -11,14 +10,12 @@ protocol SdkCoreHTTPTransport: AnyObject {
     func perform(_ request: URLRequest, completion: @escaping (SdkCoreHTTPOutcome) -> Void)
 }
 
-/// What a GET for the Loader came back with: a response of any status with its raw bytes, or a network
-/// error. Raw bytes, because the hash is checked on exactly what the server sent.
+/// Raw bytes, because the hash is checked on exactly what the server sent.
 enum SdkCoreFetchOutcome: Equatable {
     case response(status: Int, body: Data)
     case networkError
 }
 
-/// The Loader's GETs for the manifest and the SDK Core file.
 protocol SdkCoreFileFetching: AnyObject {
     func fetch(_ url: URL, timeout: TimeInterval, completion: @escaping (SdkCoreFetchOutcome) -> Void)
 }
@@ -86,8 +83,7 @@ final class URLSessionSdkCoreTransport: NSObject, SdkCoreHTTPTransport, URLSessi
     }
 }
 
-/// The same session, so the Loader's GETs get the same rules: no cookies, no URL cache, no redirect to
-/// another origin.
+/// The Loader's GETs share the session and its rules.
 extension URLSessionSdkCoreTransport: SdkCoreFileFetching {
     func fetch(_ url: URL, timeout: TimeInterval, completion: @escaping (SdkCoreFetchOutcome) -> Void) {
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
