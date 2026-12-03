@@ -1,0 +1,388 @@
+import CryptoKit
+import XCTest
+
+@testable import FormbricksSDK
+
+/// The shell's side of the bridge, message by message (spec sections 3, 5 and 7). The conformance
+/// script covers the same rules end to end; these pin each one on its own.
+final class SdkCoreShellTests: XCTestCase {
+    private static let appUrl = "https://app.formbricks.test"
+
+    /// A fake SDK Core a test steers: the command `send` makes it send `args.messages` to the shell, in
+    /// one turn, then answer `ok`. Every other command is answered `ok`.
+    private static let puppetCore = """
+        var formbricksSdkCore = { createSdkCore: function (host) { return { receive: function (json) {
+          var m = JSON.parse(json);
+          if (m.type === "start") {
+            host.send(JSON.stringify({ type: "ready", protocol: 1, coreVersion: "0.0.0-puppet" }));
+          } else if (m.type === "command") {
+            if (m.name === "send") {
+              m.args.messages.forEach(function (message) { host.send(JSON.stringify(message)); });
+            }
+            if (m.name === "throw") { throw new Error("thrown on purpose"); }
+            host.send(JSON.stringify({ type: "command.result", id: m.id, ok: true }));
+          }
+        } }; } };
+        """
+
+    private let logs = LogRecorder()
+    private let storage = InMemorySdkCoreStorage()
+    private let presenter = FakeSurveyPresenter()
+    private var shell: SdkCoreShell?
+
+    override func tearDown() {
+        shell?.shutDown()
+        shell = nil
+        super.tearDown()
+    }
+
+    private func startShell(
+        _ code: String = puppetCore, logLevel: LogLevel = .debug, readyTimeout: TimeInterval = 10
+    ) -> SdkCoreShell {
+        let shell = SdkCoreShell.forTesting(
+            source: RecordingSdkCore.source(code), storage: storage, presenter: presenter, logs: logs,
+            readyTimeout: readyTimeout)
+        shell.start(appUrl: Self.appUrl, logLevel: logLevel)
+        self.shell = shell
+        return shell
+    }
+
+    /// Makes the puppet send `messages` and waits until it has.
+    private func puppetSends(_ messages: [[String: Any]], through shell: SdkCoreShell) {
+        XCTAssertEqual(callAndWait(shell, "send", args: ["messages": messages]), .ok)
+    }
+
+    private func sentToCore(ofType type: String) -> [[String: Any]] {
+        logs.received.filter { $0["type"] as? String == type }
+    }
+
+    // MARK: - start
+
+    /// The `start` message matches the committed monorepo fixture for this release exactly.
+    func testTheStartMessageMatchesTheCommittedFixture() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "shell-start-ios-2.4.0", withExtension: "json"))
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary)
+
+        _ = startShell(logLevel: .error)
+        waitUntil("start was sent") { !self.sentToCore(ofType: "start").isEmpty }
+
+        XCTAssertEqual(sentToCore(ofType: "start").first as NSDictionary?, fixture)
+        XCTAssertEqual(fixture["sdkVersion"] as? String, SdkCoreStartMessage.sdkVersion)
+    }
+
+    /// verbose/debug → debug, info → info, warning → warn, error/none → error.
+    func testTheLogSettingMapsOntoSdkCoreLevels() {
+        let mapped = [LogLevel.verbose, .debug, .info, .warning, .error, .none].map(SdkCoreStartMessage.coreLogLevel)
+        XCTAssertEqual(mapped, ["debug", "debug", "info", "warn", "error", "error"])
+    }
+
+    /// What SDK Core saved last comes back as `start.saved`, and there is no `oldSdkData` until the
+    /// storage migration (ENG-7741) supplies one.
+    func testSavedDataComesBackAtStart() throws {
+        storage.save(#"{"workspaceId":"ws"}"#)
+        _ = startShell()
+        waitUntil("start was sent") { !self.sentToCore(ofType: "start").isEmpty }
+        let start = try XCTUnwrap(sentToCore(ofType: "start").first)
+        XCTAssertEqual(start["saved"] as? String, #"{"workspaceId":"ws"}"#)
+        XCTAssertNil(start["oldSdkData"])
+
+        let message = SdkCoreStartMessage.make(saved: nil, oldSdkData: ["userId": "u-1"], logLevel: .info)
+        XCTAssertEqual(message["oldSdkData"] as? NSDictionary, ["userId": "u-1"])
+        XCTAssertTrue(message["saved"] is NSNull)
+    }
+
+    /// After `ready`, one `info` line names the copy and the protocol.
+    func testOneInfoLineAfterReady() {
+        let shell = startShell()
+        waitUntil("ready") { shell.currentState == .ready }
+        XCTAssertEqual(
+            logs.messages(at: .info).filter { $0.hasPrefix("SDK Core") }, ["SDK Core 0.0.0-puppet (test), protocol 1"])
+    }
+
+    // MARK: - The bundled copy
+
+    /// CI checks the committed file against its recorded hash.
+    func testTheBundledCopyMatchesItsRecordedHash() throws {
+        let bundled = try XCTUnwrap(BundledSdkCore.load(), "the bundled copy ships in the SDK's resources")
+        let digest = SHA256.hash(data: Data(bundled.code.utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(digest, bundled.sha256)
+        XCTAssertEqual(bundled.kind, .bundled)
+        XCTAssertFalse(bundled.version.isEmpty)
+    }
+
+    /// The real bundled SDK Core starts in JavaScriptCore and says so in one line.
+    func testTheBundledCopyRunsInJavaScriptCore() throws {
+        let bundled = try XCTUnwrap(BundledSdkCore.load())
+        let shell = SdkCoreShell.forTesting(source: bundled, storage: storage, presenter: presenter, logs: logs)
+        self.shell = shell
+        shell.start(appUrl: Self.appUrl, logLevel: .debug)
+
+        waitUntil("the bundled copy is ready") { shell.currentState == .ready }
+        XCTAssertTrue(
+            logs.messages(at: .info).contains("SDK Core \(bundled.version) (bundled), protocol 1"),
+            "\(logs.messages(at: .info))")
+        XCTAssertEqual(logs.messages(at: .error), [])
+    }
+
+    // MARK: - Failures
+
+    func testNoReadyInTimeBreaksTheCopy() {
+        let silent = "var formbricksSdkCore = { createSdkCore: function () { return { receive: function () {} }; } };"
+        let shell = startShell(silent, readyTimeout: 0.3)
+        let result = callAndWait(shell, "track", args: ["code": "a"])
+
+        guard case .failure(let code, let message) = result else { return XCTFail("the call must fail") }
+        XCTAssertEqual(code, "not_setup")
+        XCTAssertTrue(message.contains("sent no ready"), message)
+        XCTAssertEqual(shell.currentState, .broken)
+        XCTAssertEqual(sentToCore(ofType: "stop").count, 1, "the copy is told to stop")
+        XCTAssertEqual(sentToCore(ofType: "command").count, 0, "no call reaches a copy that never got ready")
+    }
+
+    func testAnotherProtocolIsRefused() {
+        let other = """
+            var formbricksSdkCore = { createSdkCore: function (host) { return { receive: function (json) {
+              if (JSON.parse(json).type === "start") {
+                host.send(JSON.stringify({ type: "ready", protocol: 2, coreVersion: "2.0.0" }));
+              }
+            } }; } };
+            """
+        let shell = startShell(other)
+        guard case .failure(let code, let message) = callAndWait(shell, "track", args: ["code": "a"]) else {
+            return XCTFail("the call must fail")
+        }
+        XCTAssertEqual(code, "not_setup")
+        XCTAssertTrue(message.contains("protocol 2"), message)
+        XCTAssertEqual(sentToCore(ofType: "stop").count, 1)
+        XCTAssertEqual(sentToCore(ofType: "command").count, 0)
+    }
+
+    /// A throw during `start` breaks the copy; a throw after `ready` is logged and the shell carries on.
+    func testAThrowAfterReadyIsLoggedAndTheShellCarriesOn() {
+        let shell = startShell()
+        shell.call("throw")
+        waitUntil("the throw was logged") {
+            self.logs.messages(at: .error).contains { $0.contains("thrown on purpose") }
+        }
+        XCTAssertEqual(callAndWait(shell, "track", args: ["code": "a"]), .ok)
+        XCTAssertEqual(shell.currentState, .ready)
+    }
+
+    func testAThrowDuringStartBreaksTheCopy() {
+        let throwing = """
+            var formbricksSdkCore = { createSdkCore: function () { return { receive: function () {
+              throw new Error("start failed");
+            } }; } };
+            """
+        let shell = startShell(throwing)
+        XCTAssertEqual(callAndWait(shell, "track", args: ["code": "a"]).map(isNotSetup), true)
+        XCTAssertEqual(shell.currentState, .broken)
+        XCTAssertEqual(logs.messages(at: .error).filter { $0.contains("start failed") }.count, 1)
+    }
+
+    private func isNotSetup(_ result: SdkCoreCommandResult) -> Bool {
+        if case .failure(let code, _) = result { return code == "not_setup" }
+        return false
+    }
+
+    // MARK: - Storage
+
+    func testStorageMessagesAreAppliedInOrder() {
+        let shell = startShell()
+        puppetSends(
+            [
+                ["type": "storage.save", "value": "1"], ["type": "storage.remove"],
+                ["type": "storage.save", "value": "2"],
+            ], through: shell)
+        XCTAssertEqual(storage.read(), "2")
+        XCTAssertEqual(storage.operations, ["save", "remove", "save"])
+    }
+
+    /// `formbricks-ios` in the Formbricks-only suite, and nothing in the app's `UserDefaults.standard`.
+    func testTheStorageKeyLivesInTheFormbricksSuite() throws {
+        let suite = try XCTUnwrap(UserDefaults(suiteName: "com.formbricks.sdk"))
+        suite.removeObject(forKey: "formbricks-ios")
+        addTeardownBlock { suite.removeObject(forKey: "formbricks-ios") }
+        let storage = UserDefaultsSdkCoreStorage(log: logs.record)
+
+        storage.save("saved by SDK Core")
+        XCTAssertEqual(suite.string(forKey: "formbricks-ios"), "saved by SDK Core")
+        XCTAssertNil(UserDefaults.standard.object(forKey: "formbricks-ios"))
+        XCTAssertEqual(storage.read(), "saved by SDK Core")
+        storage.remove()
+        XCTAssertNil(suite.string(forKey: "formbricks-ios"))
+    }
+
+    // MARK: - HTTP
+
+    func testOnlyTheAppUrlOriginIsAnsweredAndBodiesAreNeverLogged() throws {
+        StubURLProtocol.answer { _, _ in
+            .init(status: 200, headers: ["X-Answer": "yes"], body: Data("server body".utf8))
+        }
+        let shell = startShell()
+        puppetSends(
+            [
+                [
+                    "type": "http.request", "id": "same", "method": "POST", "url": "\(Self.appUrl)/api/v2/x",
+                    "headers": ["content-type": "application/json"], "body": "secret request body", "timeoutMs": 10000,
+                ],
+                [
+                    "type": "http.request", "id": "other", "method": "GET", "url": "https://elsewhere.test/api",
+                    "headers": [String: String](), "timeoutMs": 10000,
+                ],
+            ], through: shell)
+        waitUntil("both answered") { self.sentToCore(ofType: "http.response").count == 2 }
+
+        let responses = Dictionary(
+            uniqueKeysWithValues: sentToCore(ofType: "http.response").map { ($0["id"] as? String ?? "", $0) })
+        XCTAssertEqual(responses["same"]?["status"] as? Int, 200)
+        XCTAssertEqual(responses["same"]?["body"] as? String, "server body")
+        XCTAssertEqual((responses["same"]?["headers"] as? [String: String])?["x-answer"], "yes", "names lower-case")
+        XCTAssertEqual(responses["other"]?["error"] as? String, "network")
+        XCTAssertEqual(StubURLProtocol.requests.map { $0.url?.host }, ["app.formbricks.test"])
+        XCTAssertEqual(StubURLProtocol.requests.first?.httpMethod, "POST")
+        XCTAssertTrue(logs.messages(at: .warning).contains { $0.contains("elsewhere.test") })
+
+        let everything = logs.all.map(\.message).joined(separator: "\n")
+        XCTAssertFalse(everything.contains("secret request body"))
+        XCTAssertFalse(everything.contains("server body"))
+    }
+
+    func testANetworkFailureIsANetworkError() {
+        StubURLProtocol.answer { _, _ in nil }
+        let shell = startShell()
+        puppetSends(
+            [
+                [
+                    "type": "http.request", "id": "r", "method": "GET", "url": "\(Self.appUrl)/x", "headers": [:],
+                    "timeoutMs": 1000,
+                ]
+            ],
+            through: shell)
+        waitUntil("answered") { !self.sentToCore(ofType: "http.response").isEmpty }
+        XCTAssertEqual(sentToCore(ofType: "http.response").first?["error"] as? String, "network")
+    }
+
+    func testOrigins() {
+        XCTAssertEqual(SdkCoreOrigin("https://A.example.com/path"), SdkCoreOrigin("https://a.example.com:443"))
+        XCTAssertNotEqual(SdkCoreOrigin("https://a.example.com"), SdkCoreOrigin("http://a.example.com"))
+        XCTAssertNotEqual(SdkCoreOrigin("https://a.example.com"), SdkCoreOrigin("https://a.example.com:8443"))
+        XCTAssertNil(SdkCoreOrigin("file:///etc/passwd"))
+    }
+
+    // MARK: - Surveys
+
+    private let show1: [String: Any] = ["type": "survey.show", "id": "show-1", "props": SurveyProps.sample()]
+    private let show2: [String: Any] = ["type": "survey.show", "id": "show-2", "props": SurveyProps.sample()]
+
+    private func ends(of id: String) -> [[String: Any]] {
+        logs.received.filter {
+            ($0["type"] as? String == "survey.closed" || $0["type"] as? String == "survey.failed")
+                && $0["id"] as? String == id
+        }
+    }
+
+    /// The props reach the presenter unchanged; a second show while one is open is `busy`.
+    func testAShowIsPresentedAndASecondOneIsBusy() {
+        let shell = startShell()
+        puppetSends([show1, show2], through: shell)
+        waitUntil("presented") { self.presenter.presentedProps.count == 1 && !self.ends(of: "show-2").isEmpty }
+
+        XCTAssertEqual(presenter.presentedProps.first as NSDictionary?, SurveyProps.sample() as NSDictionary)
+        XCTAssertEqual(ends(of: "show-2").first?["reason"] as? String, "busy")
+        XCTAssertTrue(ends(of: "show-1").isEmpty)
+    }
+
+    /// Exactly one end per show, whoever closes it first, and none for a show never sent.
+    func testEveryShowEndsExactlyOnce() {
+        let shell = startShell()
+        puppetSends([show1], through: shell)
+        waitUntil("presented") { self.presenter.presentedProps.count == 1 }
+
+        presenter.send(.displayCreated)
+        presenter.send(.responseCreated(responseId: "response-1"))
+        presenter.send(.closed)
+        presenter.send(.failed(reason: "late"))
+        puppetSends(
+            [["type": "survey.close", "id": "show-1"], ["type": "survey.close", "id": "never-sent"]], through: shell)
+        waitUntil("closed") { !self.ends(of: "show-1").isEmpty }
+        _ = callAndWait(shell, "track", args: ["code": "settle"])
+
+        XCTAssertEqual(ends(of: "show-1").map { $0["type"] as? String }, ["survey.closed"])
+        XCTAssertTrue(ends(of: "never-sent").isEmpty)
+        XCTAssertEqual(sentToCore(ofType: "survey.displayCreated").first?["id"] as? String, "show-1")
+        XCTAssertEqual(sentToCore(ofType: "survey.responseCreated").first?["responseId"] as? String, "response-1")
+        waitUntil("dismissed") { self.presenter.dismissCount >= 1 }
+
+        // Not busy any more.
+        puppetSends([show2], through: shell)
+        waitUntil("the next show is presented") { self.presenter.presentedProps.count == 2 }
+        XCTAssertTrue(ends(of: "show-2").isEmpty)
+    }
+
+    func testARendererThatFailsEndsTheShowAsFailed() {
+        presenter.failsEveryShow = true
+        let shell = startShell()
+        puppetSends([show1], through: shell)
+        waitUntil("failed") { !self.ends(of: "show-1").isEmpty }
+        XCTAssertEqual(ends(of: "show-1").first?["type"] as? String, "survey.failed")
+        XCTAssertEqual(ends(of: "show-1").first?["reason"] as? String, "load error")
+    }
+
+    func testCloseAndUpdateReachThePresenter() {
+        let shell = startShell()
+        puppetSends([show1, ["type": "survey.update", "id": "show-1", "appearance": "dark"]], through: shell)
+        waitUntil("updated") { self.presenter.updatedAppearances == ["dark"] }
+
+        puppetSends([["type": "survey.close", "id": "show-1"]], through: shell)
+        waitUntil("closed and dismissed") { self.ends(of: "show-1").count == 1 && self.presenter.dismissCount == 1 }
+    }
+
+    // MARK: - Unknown messages
+
+    func testUnknownMessagesAndFieldsAreIgnored() {
+        let shell = startShell()
+        puppetSends(
+            [
+                ["type": "something.new", "id": "x"],
+                ["type": "command.result", "id": "never-sent", "ok": true],
+                ["type": "log", "level": "info", "message": "still here", "extra": 1],
+            ], through: shell)
+        XCTAssertEqual(callAndWait(shell, "track", args: ["code": "a"]), .ok)
+        XCTAssertTrue(logs.messages(at: .info).contains("still here"))
+    }
+
+    // MARK: - The queue before ready
+
+    func testOnlyTheNewestHundredCallsWaitForReady() {
+        let slowReady = """
+            var formbricksSdkCore = { createSdkCore: function (host) { return { receive: function (json) {
+              var m = JSON.parse(json);
+              if (m.type === "start") {
+                setTimeout(function () {
+                  host.send(JSON.stringify({ type: "ready", protocol: 1, coreVersion: "0.0.0-slow" }));
+                }, 300);
+              } else if (m.type === "command") {
+                host.send(JSON.stringify({ type: "command.result", id: m.id, ok: true }));
+              }
+            } }; } };
+            """
+        let shell = startShell(slowReady)
+        let answers = MessageCollector()
+        let all = expectation(description: "every call answered")
+        all.expectedFulfillmentCount = 103
+        for call in 1...103 {
+            shell.call("track", args: ["code": "\(call)"]) { result in
+                answers.append(result == .ok ? "ok \(call)" : "dropped \(call)")
+                all.fulfill()
+            }
+        }
+        wait(for: [all], timeout: eventTimeout)
+
+        XCTAssertEqual(answers.messages.filter { $0.hasPrefix("dropped") }, ["dropped 1", "dropped 2", "dropped 3"])
+        XCTAssertEqual(
+            sentToCore(ofType: "command").map { ($0["args"] as? [String: Any])?["code"] as? String },
+            (4...103).map { "\($0)" })
+        XCTAssertEqual(logs.messages(at: .warning).filter { $0.hasPrefix("Dropped") }.count, 3)
+    }
+}

@@ -7,37 +7,9 @@ import XCTest
 /// Tests run without a window scene, so `present` itself can only reach its guard here. The window
 /// wiring is driven through `installPassthroughWindow` with a frame-based window instead.
 final class PassthroughPresentationTests: XCTestCase {
-    let workspaceId = "workspaceId"
-    let appUrl = "https://example.com"
-    let surveyID = "cm6ovw6j7000gsf0kduf4oo4i"
-    let mockService = MockFormbricksService()
-
-    override func setUp() {
-        super.setUp()
-        Formbricks.cleanup()
-        clearPersistedWorkspaceCache()
-    }
-
-    override func tearDown() {
-        Formbricks.cleanup()
-        clearPersistedWorkspaceCache()
-        super.tearDown()
-    }
-
-    private func clearPersistedWorkspaceCache() {
-        UserDefaults.standard.removeObject(forKey: SurveyManager.workspaceResponseObjectKey)
-        UserDefaults.standard.removeObject(forKey: SurveyManager.legacyEnvironmentResponseObjectKey)
-    }
-
-    /// Sets the SDK up against `Environment.json`, whose workspace overlay is `none` and whose
-    /// `surveyID` survey overrides it to `dark`.
-    private func loadWorkspace() -> WorkspaceResponse? {
-        let config = FormbricksConfig.Builder(appUrl: appUrl, workspaceId: workspaceId)
-            .service(mockService)
-            .build()
-        // The mock service answers synchronously, so the workspace is in place when setup returns.
-        Formbricks.setup(with: config)
-        return Formbricks.surveyManager?.workspaceResponse
+    /// SDK Core resolves the overlay (survey override, then workspace setting) and sends it in the props.
+    private func props(overlay: String = "none") -> [String: Any] {
+        SurveyProps.sample(overlay: overlay)
     }
 
     /// A manager whose survey is a plain view controller. These tests are about where and how the
@@ -52,11 +24,10 @@ final class PassthroughPresentationTests: XCTestCase {
     // MARK: - Passthrough window
 
     func testPassthroughWindowShowsAboveTheAppAndBlocksUntilACardIsReported() throws {
-        let workspace = try XCTUnwrap(loadWorkspace())
         let window = PassthroughWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
 
         makeManager().installPassthroughWindow(
-            window, workspaceResponse: workspace, id: surveyID)
+            window, props: props())
 
         XCTAssertFalse(window.isHidden)
         XCTAssertEqual(window.windowLevel, .normal + 1)
@@ -67,10 +38,9 @@ final class PassthroughPresentationTests: XCTestCase {
     }
 
     func testReportedCardRectDecidesWhichTouchesTheWindowTakes() throws {
-        let workspace = try XCTUnwrap(loadWorkspace())
         let window = PassthroughWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         let relay = makeManager().installPassthroughWindow(
-            window, workspaceResponse: workspace, id: surveyID)
+            window, props: props())
 
         relay.onCardRectChange?(CardRect(x: 16, y: 500, width: 368, height: 280))
         XCTAssertEqual(window.touchRegion, .card(CGRect(x: 16, y: 500, width: 368, height: 280)))
@@ -81,10 +51,9 @@ final class PassthroughPresentationTests: XCTestCase {
     }
 
     func testDismissTearsTheWindowDown() throws {
-        let workspace = try XCTUnwrap(loadWorkspace())
         let window = PassthroughWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         let manager = makeManager()
-        manager.installPassthroughWindow(window, workspaceResponse: workspace, id: surveyID)
+        manager.installPassthroughWindow(window, props: props())
 
         // On the main thread, so the teardown runs synchronously.
         manager.dismissView()
@@ -94,14 +63,12 @@ final class PassthroughPresentationTests: XCTestCase {
     }
 
     func testOverlayPresentAbortsWithoutAKeyWindow() throws {
-        let workspace = try XCTUnwrap(loadWorkspace())
-        let done = expectation(description: "Present completes")
+        let done = expectation(description: "The show ends as failed")
         // Held for the whole test: `present` hops to the main queue holding `self` weakly.
         let manager = PresentSurveyManager()
 
-        manager.present(workspaceResponse: workspace, id: surveyID, overlay: .dark) { success in
-            XCTAssertFalse(success)
-            done.fulfill()
+        manager.present(props: props(overlay: "dark")) { event in
+            if case .failed = event { done.fulfill() }
         }
         wait(for: [done], timeout: eventTimeout)
     }
@@ -121,7 +88,6 @@ final class PassthroughPresentationTests: XCTestCase {
     }
 
     func testOverlaySurveyIsPresentedOnTheTopMostViewController() throws {
-        let workspace = try XCTUnwrap(loadWorkspace())
         // Tab bar -> navigation stack -> leaf: the walker has to go through both containers.
         let leaf = UIViewController()
         let tabs = UITabBarController()
@@ -136,7 +102,7 @@ final class PassthroughPresentationTests: XCTestCase {
             return survey
         }
 
-        manager.present(workspaceResponse: workspace, id: surveyID, overlay: .dark)
+        manager.present(props: props(overlay: "dark")) { _ in }
         // `present` hops to the main queue once; this block is queued behind it. UIKit records the
         // presentation synchronously, but the test runner's scene is never foreground-active, so
         // the presentation's own completion never runs and cannot be waited on.
@@ -151,30 +117,26 @@ final class PassthroughPresentationTests: XCTestCase {
     }
 
     func testOverlaySurveyIsNotPresentedOverAnAlert() throws {
-        let workspace = try XCTUnwrap(loadWorkspace())
         let alert = UIAlertController(title: "Busy", message: nil, preferredStyle: .alert)
         let (manager, window) = manager(presentingIn: alert)
-        let done = expectation(description: "Present completes")
+        let done = expectation(description: "The show ends as failed: UIKit cannot host a modal on an alert")
 
-        manager.present(workspaceResponse: workspace, id: surveyID, overlay: .light) { success in
-            XCTAssertFalse(success, "UIKit cannot host a modal on an alert")
-            done.fulfill()
+        manager.present(props: props(overlay: "light")) { event in
+            if case .failed = event { done.fulfill() }
         }
         wait(for: [done], timeout: eventTimeout)
         withExtendedLifetime(window) {}
     }
 
     func testNoOverlaySurveyGetsItsOwnWindowInsteadOfAModal() throws {
-        let workspace = try XCTUnwrap(loadWorkspace())
         let root = UIViewController()
         let (manager, window) = manager(presentingIn: root)
-        let done = expectation(description: "Present completes")
-
-        manager.present(workspaceResponse: workspace, id: surveyID, overlay: .none) { success in
-            XCTAssertTrue(success)
-            done.fulfill()
-        }
-        wait(for: [done], timeout: eventTimeout)
+        var events: [SurveyShowEvent] = []
+        manager.present(props: props(overlay: "none")) { events.append($0) }
+        let presented = expectation(description: "Present ran")
+        DispatchQueue.main.async { presented.fulfill() }
+        wait(for: [presented], timeout: eventTimeout)
+        XCTAssertEqual(events, [], "the show did not fail")
 
         // Not a presented view controller: that would answer the hit test for the whole screen.
         XCTAssertNil(root.presentedViewController)
@@ -185,29 +147,13 @@ final class PassthroughPresentationTests: XCTestCase {
         XCTAssertEqual(surveyWindow?.isHidden, true)
     }
 
-    // MARK: - Overlay resolution
+    // MARK: - Overlay
 
-    func testSurveyOverlayOverrideWinsOverTheWorkspaceSetting() throws {
-        let workspace = try XCTUnwrap(loadWorkspace())
-        let manager = try XCTUnwrap(Formbricks.surveyManager)
-        let survey = workspace.data.data.surveys?.first { $0.id == surveyID }
-
-        XCTAssertEqual(manager.resolveOverlay(for: survey), .dark)
-    }
-
-    func testWithoutASurveyOverrideTheWorkspaceSettingApplies() throws {
-        _ = try XCTUnwrap(loadWorkspace())
-        let manager = try XCTUnwrap(Formbricks.surveyManager)
-
-        XCTAssertEqual(manager.resolveOverlay(for: nil), .none)
-    }
-
-    func testWithNoWorkspaceStateTheOverlayDefaultsToNone() {
-        let manager = SurveyManager.create(
-            userManager: UserManager(), presentSurveyManager: PresentSurveyManager(),
-            service: mockService)
-
-        XCTAssertNil(manager.workspaceResponse)
-        XCTAssertEqual(manager.resolveOverlay(for: nil), .none)
+    func testTheOverlayComesFromThePropsAndDefaultsToNone() {
+        XCTAssertEqual(SurveyOverlay(props: props(overlay: "dark")), .dark)
+        XCTAssertEqual(SurveyOverlay(props: props(overlay: "light")), .light)
+        XCTAssertEqual(SurveyOverlay(props: props(overlay: "none")), SurveyOverlay.none)
+        XCTAssertEqual(SurveyOverlay(props: [:]), SurveyOverlay.none)
+        XCTAssertEqual(SurveyOverlay(props: props(overlay: "sepia")), SurveyOverlay.none)
     }
 }

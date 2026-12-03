@@ -1,7 +1,22 @@
 import Foundation
-import Network
+
+extension Notification.Name {
+    /// Posted when the workspace state has been refreshed.
+    public static let workspaceRefreshed = Notification.Name("Formbricks.workspaceRefreshed")
+
+    /// Backward-compatible alias for `workspaceRefreshed`. The SDK posts both names.
+    @available(
+        *, deprecated, renamed: "workspaceRefreshed",
+        message: "Use .workspaceRefreshed instead. environmentRefreshed will be removed in a future version."
+    )
+    public static let environmentRefreshed = Notification.Name("Formbricks.environmentRefreshed")
+}
 
 /// The main class of the Formbricks SDK. It contains the main methods to interact with the SDK.
+///
+/// Every method hands its call to SDK Core, which runs in JavaScriptCore inside `SdkCoreShell` and
+/// decides which survey shows; this class only converts native types and maps SDK Core's errors onto
+/// the public error types, which it logs.
 @objc(Formbricks) public class Formbricks: NSObject {
 
     static internal var appUrl: String?
@@ -18,11 +33,10 @@ import Network
     static internal var language: String = "default"
     static internal var isInitialized: Bool = false
 
-    static internal var userManager: UserManager?
-    static internal var presentSurveyManager: PresentSurveyManager?
-    static internal var surveyManager: SurveyManager?
-    static internal var apiQueue: OperationQueue? = OperationQueue()
     static internal var logger: Logger?
+    static internal let presentSurveyManager = PresentSurveyManager()
+    /// One shell for the app's life. A `var` only so tests can run it on a fake SDK Core.
+    static internal var shell: SdkCoreShell = makeLiveShell()
 
     // make this class not instantiatable outside of the SDK
     internal override init() {
@@ -51,13 +65,13 @@ import Network
         }
 
         logger = Logger()
-        apiQueue = OperationQueue()
 
         if force {
             isInitialized = false
         }
 
-        guard !isInitialized else {
+        // A copy of SDK Core that failed to start is retried by the next setup, forced or not.
+        guard !isInitialized || shell.currentState == .broken else {
             let error = FormbricksSDKError(type: .sdkIsAlreadyInitialized)
             Formbricks.logger?.error(error.message)
             return
@@ -86,29 +100,9 @@ import Network
             return
         }
 
-        let svc: FormbricksServiceProtocol = config.customService ?? FormbricksService()
-
-        userManager = UserManager()
-        userManager?.service = svc
-        if let userId = config.userId {
-            userManager?.set(userId: userId)
-        }
-        if let attributes = config.attributes, !attributes.isEmpty {
-            userManager?.set(attributes: attributes)
-        }
-        if let language = config.attributes?["language"]?.stringValue {
-            userManager?.set(language: language)
-            self.language = language
-        }
-
-        presentSurveyManager = PresentSurveyManager()
-        surveyManager = SurveyManager.create(
-            userManager: userManager!, presentSurveyManager: presentSurveyManager!, service: svc)
-        userManager?.surveyManager = surveyManager
-
-        surveyManager?.refreshWorkspaceIfNeeded(force: force)
-        userManager?.syncUserStateIfNeeded()
-
+        shell.start(appUrl: config.appUrl, logLevel: config.logLevel)
+        send("setup", setupArguments(config, force: force))
+        sendUser(of: config)
         self.isInitialized = true
     }
 
@@ -125,30 +119,9 @@ import Network
     /// Formbricks.setUserId("USER_ID_HERE")
     /// ```
     @objc public static func setUserId(_ userId: String) {
-        guard Formbricks.isInitialized else {
-            let error = FormbricksSDKError(type: .sdkIsNotInitialized)
-            Formbricks.logger?.error(error.message)
-            return
-        }
-
-        // If the same userId is already set, no-op
-        if let existing = userManager?.userId, existing == userId {
-            logger?.debug("UserId is already set to the same value, skipping")
-            return
-        }
-
-        // If a different userId is set, clean up the previous user state first
-        if let existing = userManager?.userId, !existing.isEmpty {
-            logger?.debug("Different userId is being set, cleaning up previous user state")
-            userManager?.logout()
-            // An identity switch: the ambient Embedded Data bag may carry the previous user's
-            // context, which must not ride onto the next user's responses on a shared device.
-            // First-time identification keeps the bag — a host legitimately pushes context before
-            // it knows who the user is.
-            EmbeddedDataManager.shared.removeAll()
-        }
-
-        userManager?.set(userId: userId)
+        guard requireInitialized() else { return }
+        // SDK Core skips the same id, and logs out first (Embedded Data included) for a different one.
+        send("setUserId", ["userId": userId])
     }
 
     /// Adds a string attribute for the current user.
@@ -159,13 +132,7 @@ import Network
     /// Formbricks.setAttribute("John", forKey: "name")
     /// ```
     @objc public static func setAttribute(_ attribute: String, forKey key: String) {
-        guard Formbricks.isInitialized else {
-            let error = FormbricksSDKError(type: .sdkIsNotInitialized)
-            Formbricks.logger?.error(error.message)
-            return
-        }
-
-        userManager?.add(attribute: .string(attribute), forKey: key)
+        setAttributes([key: .string(attribute)])
     }
 
     /// Adds a numeric attribute for the current user.
@@ -176,13 +143,7 @@ import Network
     /// Formbricks.setAttribute(42.0, forKey: "age")
     /// ```
     public static func setAttribute(_ attribute: Double, forKey key: String) {
-        guard Formbricks.isInitialized else {
-            let error = FormbricksSDKError(type: .sdkIsNotInitialized)
-            Formbricks.logger?.error(error.message)
-            return
-        }
-
-        userManager?.add(attribute: .number(attribute), forKey: key)
+        setAttributes([key: .number(attribute)])
     }
 
     /// Adds a date attribute for the current user.
@@ -194,13 +155,7 @@ import Network
     /// Formbricks.setAttribute(Date(), forKey: "signupDate")
     /// ```
     public static func setAttribute(_ attribute: Date, forKey key: String) {
-        guard Formbricks.isInitialized else {
-            let error = FormbricksSDKError(type: .sdkIsNotInitialized)
-            Formbricks.logger?.error(error.message)
-            return
-        }
-
-        userManager?.add(attribute: .string(ISO8601DateFormatter().string(from: attribute)), forKey: key)
+        setAttributes([key: .string(ISO8601DateFormatter().string(from: attribute))])
     }
 
     /// Sets the user attributes for the current user.
@@ -224,13 +179,8 @@ import Network
     /// ])
     /// ```
     public static func setAttributes(_ attributes: [String: AttributeValue]) {
-        guard Formbricks.isInitialized else {
-            let error = FormbricksSDKError(type: .sdkIsNotInitialized)
-            Formbricks.logger?.error(error.message)
-            return
-        }
-
-        userManager?.set(attributes: attributes)
+        guard requireInitialized() else { return }
+        send("setAttributes", ["attributes": attributes.mapValues(\.bridgeValue)])
     }
 
     /// Sets the language for the current user with the given `String`.
@@ -248,9 +198,9 @@ import Network
 
         Formbricks.language = language
 
-        // Only update the user manager if SDK is initialized
+        // Before setup it is kept, and `setup` applies it.
         if Formbricks.isInitialized {
-            userManager?.set(language: language)
+            send("setLanguage", ["language": language])
         }
     }
 
@@ -269,35 +219,31 @@ import Network
         if !AppearanceState.set(appearance) {
             logger?.error("Unknown appearance \"\(appearance)\", falling back to light")
         }
+        send("setAppearance", ["appearance": AppearanceState.current.rawValue])
     }
 
     /// Swift overload of ``setAppearance(_:)-swift.type.method`` taking a typed value.
     public static func setAppearance(_ appearance: FormbricksAppearance) {
         AppearanceState.set(appearance)
+        send("setAppearance", ["appearance": appearance.rawValue])
     }
 
     /// Tracks an action with the given `String`. The SDK will process the action and it will present the survey if any of them can be triggered.
-    /// The SDK must be initialized before calling this method.
+    /// The SDK must be initialized before calling this method. `completion` runs on the main thread once
+    /// the action is handled, whatever the result.
     ///
     /// Example:
     /// ```swift
     /// Formbricks.track("button_clicked")
     /// ```
     @objc public static func track(_ action: String, completion: (() -> Void)? = nil) {
-        guard Formbricks.isInitialized else {
-            let error = FormbricksSDKError(type: .sdkIsNotInitialized)
-            Formbricks.logger?.error(error.message)
+        guard requireInitialized() else {
+            if let completion { DispatchQueue.main.async(execute: completion) }
             return
         }
-
-        Formbricks.isInternetAvailabile { available in
-            if available {
-                surveyManager?.track(action, completion: completion)
-            } else {
-                Formbricks.logger?.warning(FormbricksSDKError.init(type: .networkError).message)
-            }
+        send("track", ["code": action]) { _ in
+            if let completion { DispatchQueue.main.async(execute: completion) }
         }
-
     }
 
     /// Attaches Embedded Data to future responses without tying it to a trigger.
@@ -332,7 +278,21 @@ import Network
     /// ])
     /// ```
     public static func setEmbeddedData(_ data: [String: EmbeddedDataValue?]) {
-        EmbeddedDataManager.shared.set(data)
+        var bridged: [String: Any] = [:]
+        for (key, value) in data {
+            guard let value else {
+                bridged[key] = NSNull()
+                continue
+            }
+            // Refused rather than sent: JSON has no NaN or infinity, so the whole call would fail
+            // to encode. Never fatal, always logged.
+            guard let jsonValue = value.jsonValue else {
+                logger?.error("Embedded Data \"\(key)\" is not a finite number and was not set")
+                continue
+            }
+            bridged[key] = jsonValue
+        }
+        send("setEmbeddedData", ["data": bridged])
     }
 
     /// Removes one Embedded Data key. A key that was never set is a no-op.
@@ -346,7 +306,7 @@ import Network
     /// Formbricks.clearEmbeddedData("plan")
     /// ```
     public static func clearEmbeddedData(_ key: String) {
-        EmbeddedDataManager.shared.remove(key: key)
+        send("clearEmbeddedData", ["key": key])
     }
 
     /// Clears the whole Embedded Data bag — logout, or a hard context switch.
@@ -356,7 +316,7 @@ import Network
     /// Formbricks.clearEmbeddedData()
     /// ```
     public static func clearEmbeddedData() {
-        EmbeddedDataManager.shared.removeAll()
+        send("clearEmbeddedData")
     }
 
     /// Logs out the current user. This will clear the user attributes and the user id.
@@ -367,16 +327,9 @@ import Network
     /// Formbricks.logout()
     /// ```
     @objc public static func logout() {
-        guard Formbricks.isInitialized else {
-            let error = FormbricksSDKError(type: .sdkIsNotInitialized)
-            Formbricks.logger?.error(error.message)
-            return
-        }
-
-        userManager?.logout()
-        // Same identity-switch rule as setUserId: logout must not let the previous user's ambient
-        // context leak onto whoever uses the app next.
-        EmbeddedDataManager.shared.removeAll()
+        guard requireInitialized() else { return }
+        // SDK Core clears Embedded Data with the user, so the next user never gets the last one's.
+        send("logout")
     }
 
     /// Cleans up the SDK. This will clear the user attributes, the user id and the workspace state.
@@ -395,57 +348,103 @@ import Network
     /// ```
 
     @objc public static func cleanup(waitForOperations: Bool = false, completion: (() -> Void)? = nil) {
-        if waitForOperations, let queue = apiQueue {
-            // Not `.background`: that band is the first the scheduler starves when the device is
-            // busy, which held a caller's completion back for minutes. The wait is blocking, so it
-            // stays off the main thread, but the host is waiting on it.
-            DispatchQueue.global(qos: .userInitiated).async {
-                queue.waitUntilAllOperationsAreFinished()
-                DispatchQueue.main.async {
-                    performCleanup()
-                    completion?()
-                }
-            }
-        } else {
-            apiQueue?.cancelAllOperations()
-            performCleanup()
-            completion?()
-        }
-    }
-
-    private static func performCleanup() {
-        // An explicit full reset of the SDK, so the host-supplied context goes too. This is a
-        // stronger teardown than the JS SDK's internal one, which deliberately preserves the bag
-        // across a setup retry — `cleanup()` is not a retry, it is the host saying "forget it all".
-        EmbeddedDataManager.shared.removeAll()
-        userManager?.logout()
-        userManager?.cleanupUpdateQueue()
-        presentSurveyManager?.dismissView()
-        presentSurveyManager = nil
-        userManager = nil
-        surveyManager = nil
-        apiQueue = nil
+        // The SDK reads as not set up from here on, so a `setup` right after this starts afresh; the
+        // shell holds it back until SDK Core has finished cleaning up and stopped.
         isInitialized = false
         appUrl = nil
         workspaceId = nil
-        logger = nil
         language = "default"
+        shell.cleanup(waitForOperations: waitForOperations) {
+            DispatchQueue.main.async {
+                presentSurveyManager.dismissView()
+                completion?()
+            }
+        }
     }
 }
 
-// MARK: - Check the network connection -
+// MARK: - SDK Core
+
 extension Formbricks {
-    fileprivate static func isInternetAvailabile(completion: @escaping (Bool) -> Void) {
-        let monitor = NWPathMonitor()
-        // `track` waits on this before it can show a survey, so it runs at the caller's urgency;
-        // `.background` work can be held back for minutes on a busy device.
-        let queue = DispatchQueue.global(qos: .userInitiated)
+    static func makeLiveShell() -> SdkCoreShell {
+        SdkCoreShell(
+            dependencies: SdkCoreShell.Dependencies(
+                loadSource: { BundledSdkCore.load() },
+                storage: UserDefaultsSdkCoreStorage(log: { level, message in log(level, message) }),
+                transport: URLSessionSdkCoreTransport(),
+                presenter: presentSurveyManager,
+                log: { level, message in log(level, message) },
+                onWorkspaceRefreshed: postWorkspaceRefreshed))
+    }
 
-        monitor.pathUpdateHandler = { path in
-            completion(path.status == .satisfied)
-            monitor.cancel()
+    /// SDK Core's log lines and the shell's own go through the SDK logger, which applies the host's
+    /// log level once more.
+    static func log(_ level: LogLevel, _ message: String) {
+        switch level {
+        case .verbose: logger?.verbose(message)
+        case .debug: logger?.debug(message)
+        case .info: logger?.info(message)
+        case .warning: logger?.warning(message)
+        case .error, .none: logger?.error(message)
         }
+    }
 
-        monitor.start(queue: queue)
+    /// Posts both `.workspaceRefreshed` (new) and `.environmentRefreshed` (legacy alias) after every
+    /// workspace fetch SDK Core makes, also a failed one, so existing subscribers keep working.
+    static func postWorkspaceRefreshed() {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .workspaceRefreshed, object: nil)
+            NotificationCenter.default.post(name: Notification.Name("Formbricks.environmentRefreshed"), object: nil)
+        }
+    }
+
+    /// SDK Core's `setup` arguments. `force` sets up again now, even when already set up.
+    fileprivate static func setupArguments(_ config: FormbricksConfig, force: Bool) -> [String: Any] {
+        var args: [String: Any] = ["appUrl": config.appUrl, "workspaceId": config.workspaceId]
+        if force {
+            args["force"] = true
+        }
+        if let appearance = config.appearance {
+            args["appearance"] = appearance.rawValue
+        }
+        return args
+    }
+
+    /// The config's user, attributes and language, sent after `setup` as the matching calls would be.
+    fileprivate static func sendUser(of config: FormbricksConfig) {
+        if let userId = config.userId {
+            send("setUserId", ["userId": userId])
+        }
+        if let attributes = config.attributes, !attributes.isEmpty {
+            send("setAttributes", ["attributes": attributes.mapValues(\.bridgeValue)])
+        }
+        if let configLanguage = config.attributes?["language"]?.stringValue {
+            language = configLanguage
+        } else if language != "default" {
+            // `setLanguage` before setup is kept and applied now, as it always was.
+            send("setLanguage", ["language": language])
+        }
+    }
+
+    /// Logs the not-set-up error the way every method did before SDK Core. False when not set up.
+    fileprivate static func requireInitialized() -> Bool {
+        guard isInitialized else {
+            logger?.error(FormbricksSDKError(type: .sdkIsNotInitialized).message)
+            return false
+        }
+        return true
+    }
+
+    /// Sends a command and logs a failure as the public error it maps to.
+    fileprivate static func send(
+        _ name: String, _ args: [String: Any] = [:], completion: ((SdkCoreCommandResult) -> Void)? = nil
+    ) {
+        shell.call(name, args: args) { result in
+            if case .failure(let code, let message) = result {
+                let error = SdkCoreErrorMapping.error(forCode: code, command: name)
+                logger?.error("\(name): \(error.message) (\(message))")
+            }
+            completion?(result)
+        }
     }
 }

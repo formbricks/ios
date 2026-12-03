@@ -3,9 +3,11 @@ import XCTest
 @testable import FormbricksSDK
 
 final class AppearanceTests: XCTestCase {
+    private let logs = LogRecorder()
 
     override func setUp() {
         super.setUp()
+        Formbricks.shell = SdkCoreShell.forTesting(source: RecordingSdkCore.source(), logs: logs)
         Formbricks.cleanup()
         AppearanceState.set(.light)
     }
@@ -13,6 +15,8 @@ final class AppearanceTests: XCTestCase {
     override func tearDown() {
         AppearanceState.set(.light)
         Formbricks.cleanup()
+        Formbricks.shell.shutDown()
+        Formbricks.shell = Formbricks.makeLiveShell()
         super.tearDown()
     }
 
@@ -53,6 +57,28 @@ final class AppearanceTests: XCTestCase {
 
         Formbricks.logout()
         XCTAssertEqual(AppearanceState.current, .dark)
+
+        // SDK Core gets it with setup, so the props of the first survey carry it.
+        waitUntil("setup reached SDK Core") { self.logs.receivedCommands.contains { $0.name == "logout" } }
+        let setup = logs.receivedCommands.first { $0.name == "setup" }
+        XCTAssertEqual(setup?.args["appearance"] as? String, "dark")
+    }
+
+    /// SDK Core owns the appearance in the survey props, so every change reaches it, even before setup:
+    /// the call waits in the shell and SDK Core takes `setAppearance` without a setup.
+    func testSetAppearanceReachesSdkCore() {
+        Formbricks.setAppearance("dark")
+        Formbricks.setAppearance("sepia")
+        Formbricks.setAppearance(.system)
+        Formbricks.setup(
+            with: FormbricksConfig.Builder(appUrl: "https://app.formbricks.com", workspaceId: "ws").build())
+
+        waitUntil("the appearance calls reached SDK Core") {
+            self.logs.receivedCommands.filter { $0.name == "setAppearance" }.count == 3
+        }
+        XCTAssertEqual(
+            logs.receivedCommands.filter { $0.name == "setAppearance" }.map { $0.args["appearance"] as? String },
+            ["dark", "light", "system"], "An unknown value falls back to light, as before")
     }
 
     func testChangeIsAnnouncedToOpenSurveys() {
@@ -76,9 +102,7 @@ final class AppearanceTests: XCTestCase {
 
     /// The handshake must fire after `renderSurvey`, or a held-back change is sent to no renderer.
     func testHtmlAnnouncesTheRenderAfterRenderSurvey() throws {
-        let workspace = try workspace()
-        let surveyId = try XCTUnwrap(workspace.data.data.surveys?.first?.id)
-        let html = try XCTUnwrap(FormbricksViewModel(workspaceResponse: workspace, surveyId: surveyId).htmlString)
+        let html = try XCTUnwrap(FormbricksViewModel(props: SurveyProps.sample()).htmlString)
         let render = try XCTUnwrap(html.range(of: "window.formbricksSurveys.renderSurvey(surveyProps);"))
         let rendered = try XCTUnwrap(html.range(of: #"event: "onSurveyRendered""#))
         XCTAssertLessThan(render.upperBound, rendered.lowerBound)
@@ -94,52 +118,28 @@ final class AppearanceTests: XCTestCase {
         XCTAssertNotEqual(
             UIView().traitCollection.userInterfaceStyle, .dark, "precondition: default traits are not dark")
 
-        let workspace = try workspace()
-        let surveyId = try XCTUnwrap(workspace.data.data.surveys?.first?.id)
-        let viewModel = FormbricksViewModel(workspaceResponse: workspace, surveyId: surveyId, traitSource: hostWindow)
+        let viewModel = FormbricksViewModel(props: SurveyProps.sample(appearance: "system"), traitSource: hostWindow)
         XCTAssertEqual(viewModel.initialAppearance, "dark")
     }
 
+    /// SDK Core's `props.appearance` decides; the renderer only ever gets `light` or `dark`.
+    func testThePropsAppearanceIsResolvedForTheRenderer() throws {
+        let hostWindow = UIWindow(frame: .zero)
+        hostWindow.overrideUserInterfaceStyle = .dark
+        XCTAssertEqual(FormbricksViewModel(props: SurveyProps.sample(appearance: "dark")).initialAppearance, "dark")
+        XCTAssertEqual(
+            FormbricksViewModel(props: SurveyProps.sample(appearance: "system"), traitSource: hostWindow)
+                .initialAppearance, "dark")
+
+        let viewModel = FormbricksViewModel(props: SurveyProps.sample(appearance: "system"), traitSource: hostWindow)
+        let payload = try XCTUnwrap(SurveyProps.payload(of: try XCTUnwrap(viewModel.htmlString)))
+        XCTAssertEqual(payload["appearance"] as? String, "dark")
+    }
+
     func testTraitSourceIsNotRetained() throws {
-        let workspace = try workspace()
-        let surveyId = try XCTUnwrap(workspace.data.data.surveys?.first?.id)
         var hostWindow: UIWindow? = UIWindow(frame: .zero)
-        let viewModel = FormbricksViewModel(workspaceResponse: workspace, surveyId: surveyId, traitSource: hostWindow)
+        let viewModel = FormbricksViewModel(props: SurveyProps.sample(), traitSource: hostWindow)
         hostWindow = nil
         XCTAssertNil(viewModel.traitSource)
-    }
-
-    private func workspace() throws -> WorkspaceResponse {
-        Formbricks.setup(
-            with: FormbricksConfig.Builder(appUrl: "https://example.com", workspaceId: "workspaceId")
-                .service(MockFormbricksService())
-                .build())
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "Environment", withExtension: "json"))
-        return try JSONDecoder.iso8601Full.decode(WorkspaceResponse.self, from: Data(contentsOf: url))
-    }
-
-    // MARK: - customCss
-
-    func testNoCustomCssSendsNoKey() {
-        XCTAssertNil(CustomCss.props(workspace: nil, survey: nil))
-        XCTAssertNil(CustomCss.props(workspace: CustomCss(light: "", dark: nil), survey: nil))
-    }
-
-    func testCustomCssIsForwardedUntouchedAndEmptyFieldsAreOmitted() {
-        let props = CustomCss.props(
-            workspace: CustomCss(light: ".a{color:red}", dark: nil),
-            survey: CustomCss(light: nil, dark: ".b{margin:0}"))
-        XCTAssertEqual(props?["workspace"], ["light": ".a{color:red}"])
-        XCTAssertEqual(props?["survey"], ["dark": ".b{margin:0}"])
-    }
-
-    func testCustomCssDecodesWithAndWithoutTheKey() throws {
-        let with = try JSONDecoder().decode(
-            Settings.self,
-            from: Data(#"{"customCss":{"light":".a{}"}}"#.utf8))
-        XCTAssertEqual(with.customCss, CustomCss(light: ".a{}", dark: nil))
-
-        let without = try JSONDecoder().decode(Settings.self, from: Data("{}".utf8))
-        XCTAssertNil(without.customCss)
     }
 }

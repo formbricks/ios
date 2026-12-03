@@ -10,10 +10,6 @@ extension Error {
             return error.errorDescription
         }
 
-        if let error = self as? FormbricksAPIError {
-            return error.getDetailedErrorMessage()
-        }
-
         if let error = self as? FormbricksSDKError {
             return error.errorDescription
         }

@@ -44,13 +44,8 @@ final class SurveyTextScaleTests: XCTestCase {
     /// presenting window's traits, so a host app that overrides Dynamic Type there sizes the survey too.
     func testTheSurveyPageCarriesThePresentersSetting() throws {
         guard #available(iOS 17.0, *) else { throw XCTSkip("traitOverrides needs iOS 17") }
-        let workspace = try setUpWorkspace()
-
         func html(presentedFrom traitSource: UITraitEnvironment?) throws -> String {
-            try XCTUnwrap(
-                FormbricksViewModel(
-                    workspaceResponse: workspace, surveyId: surveyId, traitSource: traitSource
-                ).htmlString)
+            try XCTUnwrap(FormbricksViewModel(props: SurveyProps.sample(), traitSource: traitSource).htmlString)
         }
         // Both directions, so the assertions hold whatever the simulator's own setting is.
         let largest = UIWindow(frame: .zero)
@@ -70,29 +65,14 @@ final class SurveyTextScaleTests: XCTestCase {
     /// WebKit ignores the percentage in desktop-class content mode, which full-size iPads would
     /// otherwise load the survey in.
     func testTheSurveyWebViewAsksForMobileContent() throws {
-        let workspace = try setUpWorkspace()
         let window = PassthroughWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         let manager = PresentSurveyManager()
-        manager.installPassthroughWindow(window, workspaceResponse: workspace, id: surveyId)
+        manager.installPassthroughWindow(window, props: SurveyProps.sample())
         addTeardownBlock { manager.dismissView() }
         window.layoutIfNeeded()
 
         let webView = try XCTUnwrap(firstWebView(in: window))
         XCTAssertEqual(webView.configuration.defaultWebpagePreferences.preferredContentMode, .mobile)
-    }
-
-    private let surveyId = "cm6ovw6j7000gsf0kduf4oo4i"
-
-    /// Sets the SDK up for building a survey page, and tears it down after the test.
-    private func setUpWorkspace() throws -> WorkspaceResponse {
-        Formbricks.cleanup()
-        addTeardownBlock { Formbricks.cleanup() }
-        Formbricks.setup(
-            with: FormbricksConfig.Builder(appUrl: "https://example.com", workspaceId: "workspaceId")
-                .service(MockFormbricksService())
-                .build())
-        let fixtureUrl = try XCTUnwrap(Bundle.module.url(forResource: "Environment", withExtension: "json"))
-        return try JSONDecoder.iso8601Full.decode(WorkspaceResponse.self, from: Data(contentsOf: fixtureUrl))
     }
 
     private func firstWebView(in view: UIView) -> WKWebView? {
