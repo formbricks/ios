@@ -13,6 +13,8 @@ final class FormbricksSDKTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        // A timed-out wait for a command stops the test, so the indexing after it can't trap.
+        continueAfterFailure = false
         useShell(source: RecordingSdkCore.source())
         Formbricks.cleanup()
     }
