@@ -187,7 +187,13 @@ final class SdkCoreShellTests: XCTestCase {
     func testTheStorageKeyLivesInTheFormbricksSuite() throws {
         let suite = try XCTUnwrap(UserDefaults(suiteName: "com.formbricks.sdk"))
         suite.removeObject(forKey: "formbricks-ios")
-        addTeardownBlock { suite.removeObject(forKey: "formbricks-ios") }
+        // `save` also writes the migration marker. Left behind on a simulator, it makes a later
+        // upgrade from the Old SDK skip the hand-over, so it goes back to how it was.
+        let hadMarker = suite.object(forKey: "formbricks-ios-migrated") != nil
+        addTeardownBlock {
+            suite.removeObject(forKey: "formbricks-ios")
+            if !hadMarker { suite.removeObject(forKey: "formbricks-ios-migrated") }
+        }
         let storage = UserDefaultsSdkCoreStorage(log: logs.record)
 
         storage.save("saved by SDK Core")

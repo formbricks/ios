@@ -435,14 +435,15 @@ extension Formbricks {
         return true
     }
 
-    /// Sends a command and logs a failure as the public error it maps to.
+    /// Sends a command. SDK Core logs a failure itself (`Global error: …`), so here it is only a
+    /// debug line naming the public error it maps to.
     fileprivate static func send(
         _ name: String, _ args: [String: Any] = [:], completion: ((SdkCoreCommandResult) -> Void)? = nil
     ) {
         shell.call(name, args: args) { result in
             if case .failure(let code, let message) = result {
                 let error = SdkCoreErrorMapping.error(forCode: code, command: name)
-                logger?.error("\(name): \(error.message) (\(message))")
+                logger?.debug("\(name) failed: \(error.message) (\(message))")
             }
             completion?(result)
         }
