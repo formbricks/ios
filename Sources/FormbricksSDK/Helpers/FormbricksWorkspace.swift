@@ -1,16 +1,10 @@
 import Foundation
 
 internal enum FormbricksWorkspace {
-
-    /// Only `appUrl` is user-supplied. Returns nil if it's missing.
-    internal static var baseApiUrl: String? {
-        return Formbricks.appUrl
-    }
-
-    /// Returns the full survey‐script URL as a String
-    static var surveyScriptUrlString: String? {
-        guard let baseURLString = baseApiUrl,
-            let baseURL = URL(string: baseURLString),
+    /// The survey renderer the app URL's server serves, or nil for a missing or non-web URL.
+    static func surveyScriptUrlString(appUrl: String?) -> String? {
+        guard let appUrl,
+            let baseURL = URL(string: appUrl),
             baseURL.scheme == "https" || baseURL.scheme == "http"
         else {
             return nil
@@ -18,15 +12,5 @@ internal enum FormbricksWorkspace {
         let surveyScriptURL = baseURL.appendingPathComponent("js").appendingPathComponent(
             "surveys.umd.cjs")
         return surveyScriptURL.absoluteString
-    }
-
-    /// Returns the workspace-state fetch URL path with a `{workspaceId}` placeholder.
-    static var getWorkspaceStateRequestEndpoint: String {
-        return ["api", "v2", "client", "{workspaceId}", "environment"].joined(separator: "/")
-    }
-
-    /// Returns the post-user URL path with a `{workspaceId}` placeholder.
-    static var postUserRequestEndpoint: String {
-        return ["api", "v2", "client", "{workspaceId}", "user"].joined(separator: "/")
     }
 }

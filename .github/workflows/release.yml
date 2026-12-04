@@ -38,6 +38,11 @@ jobs:
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: bash scripts/release/validate-tag.sh "$TAG" "$PRERELEASE"
 
+      - name: Check the tag matches SdkCoreStartMessage.sdkVersion
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: bash scripts/release/check-sdk-version.sh "$TAG"
+
   verify:
     name: Verify
     needs: validate-tag

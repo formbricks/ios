@@ -14,8 +14,8 @@ struct FormbricksView: View {
             // (no-overlay) reports the new rect. Ignoring every region left the card under the
             // keyboard. The top edge never moves, so viewport and window points still line up.
             SurveyWebView(
-                surveyId: viewModel.surveyId, htmlString: htmlString, initialAppearance: viewModel.initialAppearance,
-                traitSource: viewModel.traitSource, layoutRelay: layoutRelay
+                htmlString: htmlString, initialAppearance: viewModel.initialAppearance,
+                traitSource: viewModel.traitSource, layoutRelay: layoutRelay, onEvent: viewModel.onEvent
             )
             .ignoresSafeArea(.container)
         }

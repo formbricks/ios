@@ -107,7 +107,7 @@ final class SurveyTouchRegionTests: XCTestCase {
         let relay = SurveyLayoutRelay()
         var reported: [CardRect?] = []
         relay.onCardRectChange = { reported.append($0) }
-        let handler = JsMessageHandler(surveyId: "survey", layoutRelay: relay)
+        let handler = JsMessageHandler(layoutRelay: relay)
         let controller = WKUserContentController()
 
         handler.userContentController(
