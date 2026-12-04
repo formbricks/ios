@@ -69,9 +69,10 @@ api-check: symbol-graphs
 package-check:
 	scripts/package-check.sh
 
-# Tests for the shell scripts the checks, the release workflow and the E2E harness run. The bundled
-# SDK Core test also checks the committed bundled copy against its recorded hash.
+# Tests for the shell scripts the checks, the release workflow and the E2E harness run, after the
+# committed bundled SDK Core is checked against its recorded hash and commit (this reads GitHub).
 script-tests:
+	scripts/update-bundled-sdk-core.sh --check
 	scripts/tests/api-snapshot-test.sh
 	scripts/tests/pr-check-summary-test.sh
 	scripts/tests/simulator-destination-test.sh
