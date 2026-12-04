@@ -22,11 +22,12 @@ final class SdkCoreShellTests: XCTestCase {
     }
 
     private func startShell(
-        _ code: String = puppetCore, logLevel: LogLevel = .debug, readyTimeout: TimeInterval = 10
+        _ code: String = puppetCore, logLevel: LogLevel = .debug, readyTimeout: TimeInterval = 10,
+        surveyRenderTimeout: TimeInterval = 15
     ) -> SdkCoreShell {
         let shell = SdkCoreShell.forTesting(
             source: RecordingSdkCore.source(code), storage: storage, presenter: presenter, logs: logs,
-            readyTimeout: readyTimeout)
+            readyTimeout: readyTimeout, surveyRenderTimeout: surveyRenderTimeout)
         shell.start(appUrl: Self.appUrl, logLevel: logLevel)
         self.shell = shell
         return shell
@@ -318,6 +319,37 @@ final class SdkCoreShellTests: XCTestCase {
         waitUntil("failed") { !self.ends(of: "show-1").isEmpty }
         XCTAssertEqual(ends(of: "show-1").first?["type"] as? String, "survey.failed")
         XCTAssertEqual(ends(of: "show-1").first?["reason"] as? String, "load error")
+    }
+
+    /// A renderer that never reports `rendered` ends the show as failed, once, and takes it off screen.
+    func testAShowThatNeverRendersEndsAsFailed() {
+        let shell = startShell(surveyRenderTimeout: 0.2)
+        puppetSends([show1], through: shell)
+        waitUntil("timed out") { !self.ends(of: "show-1").isEmpty }
+        waitUntil("dismissed") { self.presenter.dismissCount == 1 }
+
+        presenter.send(.closed)
+        _ = callAndWait(shell, "track", args: ["code": "settle"])
+        XCTAssertEqual(ends(of: "show-1").map { $0["type"] as? String }, ["survey.failed"])
+        XCTAssertEqual(ends(of: "show-1").first?["reason"] as? String, "the survey did not render within 0.2 s")
+    }
+
+    /// Once the page reports `rendered`, the timer is off: the show stays open until it is closed.
+    func testARenderedShowDoesNotTimeOut() {
+        let shell = startShell(surveyRenderTimeout: 2)
+        puppetSends([show1], through: shell)
+        waitUntil("presented") { self.presenter.presentedProps.count == 1 }
+        presenter.send(.rendered)
+
+        // Queued on the shell's queue behind the timer's deadline, so the timer has had its turn.
+        let pastDeadline = expectation(description: "past the render deadline")
+        shell.queue.asyncAfter(deadline: .now() + 2.5) { pastDeadline.fulfill() }
+        wait(for: [pastDeadline], timeout: eventTimeout)
+        XCTAssertTrue(ends(of: "show-1").isEmpty)
+
+        presenter.send(.closed)
+        waitUntil("closed") { !self.ends(of: "show-1").isEmpty }
+        XCTAssertEqual(ends(of: "show-1").map { $0["type"] as? String }, ["survey.closed"])
     }
 
     func testCloseAndUpdateReachThePresenter() {

@@ -48,6 +48,7 @@ final class FormbricksViewModel: ObservableObject {
                 .replacingOccurrences(of: "{{TEXT_SIZE_ADJUST}}", with: textSizeAdjust)
         } else {
             Formbricks.logger?.error("The survey from SDK Core could not be turned into a survey page")
+            onEvent(.failed(reason: "the survey page could not be built"))
         }
     }
 

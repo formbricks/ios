@@ -113,9 +113,10 @@ final class PresentSurveyManager: SdkCoreSurveyPresenting {
         _ window: PassthroughWindow, props: [String: Any], onEvent: @escaping (SurveyShowEvent) -> Void = { _ in }
     ) -> SurveyLayoutRelay {
         let relay = SurveyLayoutRelay()
-        let view = FormbricksView(
-            viewModel: FormbricksViewModel(props: props, traitSource: keyWindow(), onEvent: onEvent),
-            layoutRelay: relay)
+        let viewModel = FormbricksViewModel(props: props, traitSource: keyWindow(), onEvent: onEvent)
+        // No page: the view model has reported the show as failed, and an empty window would block touches.
+        guard viewModel.htmlString != nil else { return relay }
+        let view = FormbricksView(viewModel: viewModel, layoutRelay: relay)
         let hosting = makeSurveyController(view)
         hosting.view.backgroundColor = .clear
 
@@ -166,8 +167,11 @@ final class PresentSurveyManager: SdkCoreSurveyPresenting {
             return false
         }
 
-        let view = FormbricksView(
-            viewModel: FormbricksViewModel(props: props, traitSource: presenter, onEvent: onEvent))
+        let viewModel = FormbricksViewModel(props: props, traitSource: presenter, onEvent: onEvent)
+        // No page: the view model has reported the show as failed. An empty modal would block the app,
+        // and dismissing one mid-transition does nothing.
+        guard viewModel.htmlString != nil else { return true }
+        let view = FormbricksView(viewModel: viewModel)
         let controller = makeSurveyController(view)
         controller.modalPresentationStyle = .overFullScreen
         controller.modalTransitionStyle = .crossDissolve

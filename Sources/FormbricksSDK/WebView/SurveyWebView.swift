@@ -58,7 +58,7 @@ struct SurveyWebView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        return Coordinator()
+        return Coordinator(onEvent: onEvent)
     }
 
     /// Called automatically by SwiftUI when the view is torn down.
@@ -99,6 +99,11 @@ extension SurveyWebView {
         private weak var traitSource: UITraitEnvironment?
         private var observers: [NSObjectProtocol] = []
         private var stopObservingTraitSource: (() -> Void)?
+        private let onEvent: (SurveyShowEvent) -> Void
+
+        init(onEvent: @escaping (SurveyShowEvent) -> Void = { _ in }) {
+            self.onEvent = onEvent
+        }
 
         /// Follows `Formbricks.setAppearance` and, for `system`, the app's theme. Every listener
         /// lives exactly as long as the WebView: `detach` runs when the survey is dismantled.
@@ -145,6 +150,30 @@ extension SurveyWebView {
         func surveyDidRender() {
             surveyRendered = true
             syncAppearance()  // sends only if the value changed while loading
+        }
+
+        // A page that never loads, or whose process dies, would otherwise leave the show open.
+        func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
+            pageFailedToLoad(error)
+        }
+
+        func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
+            pageFailedToLoad(error)
+        }
+
+        func webViewWebContentProcessDidTerminate(_: WKWebView) {
+            onEvent(.failed(reason: "the survey page's web process stopped"))
+        }
+
+        private func pageFailedToLoad(_ error: Error) {
+            // A navigation this delegate cancelled (an external link) is not the survey failing; 102 is
+            // WebKit's "frame load interrupted by policy change". The render timer still backs both.
+            let nsError = error as NSError
+            if nsError.code == NSURLErrorCancelled || (nsError.domain == "WebKitErrorDomain" && nsError.code == 102) {
+                return
+            }
+            Formbricks.logger?.error("The survey page failed to load: \(error.localizedDescription)")
+            onEvent(.failed(reason: "the survey page failed to load"))
         }
 
         // webView function handles Javascipt alert
@@ -286,9 +315,11 @@ final class JsMessageHandler: NSObject, WKScriptMessageHandler {
         case .onSurveyLibraryLoadError:
             onEvent(.failed(reason: "the survey renderer failed to load or threw"))
 
-        /// renderSurvey returned: appearance changes held back while loading can now be sent.
+        /// renderSurvey returned: appearance changes held back while loading can now be sent, and the
+        /// shell stops its render timer.
         case .onSurveyRendered:
             onSurveyRendered?()
+            onEvent(.rendered)
 
         /// Happens whenever the survey card moves or resizes, and once more with no rect when it
         /// leaves the screen. Only a no-overlay survey acts on it; see `SurveyTouchRegion`.

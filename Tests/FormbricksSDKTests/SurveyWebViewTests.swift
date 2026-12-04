@@ -108,6 +108,7 @@ final class SurveyWebViewTests: XCTestCase {
             #"{"event":"onFinished","responseId":"response-1"}"#,
             #"{"event":"onClose"}"#,
             #"{"event":"onSurveyLibraryLoadError"}"#,
+            #"{"event":"onSurveyRendered"}"#,
         ] {
             handler.userContentController(controller, didReceive: FakeScriptMessage(payload: payload))
         }
@@ -117,7 +118,34 @@ final class SurveyWebViewTests: XCTestCase {
             [
                 .displayCreated, .responseCreated(responseId: "response-1"), .responseCreated(responseId: nil),
                 .finished(responseId: "response-1"), .closed,
-                .failed(reason: "the survey renderer failed to load or threw"),
+                .failed(reason: "the survey renderer failed to load or threw"), .rendered,
+            ])
+    }
+
+    /// Props the page cannot be built from end the show as failed instead of leaving it open.
+    func testAPageThatCannotBeBuiltReportsAFailure() {
+        var props = SurveyProps.sample()
+        props["appUrl"] = "not a url"
+        var events: [SurveyShowEvent] = []
+        let viewModel = FormbricksViewModel(props: props, onEvent: { events.append($0) })
+        XCTAssertNil(viewModel.htmlString)
+        XCTAssertEqual(events, [.failed(reason: "the survey page could not be built")])
+    }
+
+    /// A page that fails to load, or whose web process dies, ends the show; a cancelled navigation does not.
+    func testAFailedPageLoadOrADeadWebProcessReportsAFailure() {
+        var events: [SurveyShowEvent] = []
+        let coordinator = SurveyWebView.Coordinator(onEvent: { events.append($0) })
+        let webView = WKWebView()
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cancelled))
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.notConnectedToInternet))
+        coordinator.webView(webView, didFail: nil, withError: URLError(.timedOut))
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        XCTAssertEqual(
+            events,
+            [
+                .failed(reason: "the survey page failed to load"), .failed(reason: "the survey page failed to load"),
+                .failed(reason: "the survey page's web process stopped"),
             ])
     }
 

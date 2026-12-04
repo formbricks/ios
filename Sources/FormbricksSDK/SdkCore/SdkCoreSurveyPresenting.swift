@@ -2,12 +2,14 @@ import Foundation
 
 /// What happened to a survey the shell is showing, as the survey page reports it.
 enum SurveyShowEvent: Equatable {
+    /// The renderer drew the survey. Until then the show is on a timer (see `SdkCoreSurveyShows`).
+    case rendered
     case displayCreated
     case responseCreated(responseId: String?)
     case finished(responseId: String?)
     case closed
-    /// It never showed, or broke while showing: the renderer failed to load or threw, or there was no
-    /// window to show it in.
+    /// It never showed, or broke while showing: the page could not be built or failed to load, the
+    /// renderer threw or never rendered, the WebView's process died, or there was no window to show it in.
     case failed(reason: String)
 }
 

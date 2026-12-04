@@ -25,6 +25,8 @@ final class SdkCoreShell {
         /// On `logout` and `cleanup`: `OldSdkMigration.clearOldUserKeys`.
         var clearOldSdkUser: () -> Void = {}
         var readyTimeout: TimeInterval = 10
+        /// How long a shown survey may take to render before it ends as failed.
+        var surveyRenderTimeout: TimeInterval = 15
         /// Sees every message sent to SDK Core, for tests. Messages can carry user ids and attributes,
         /// so nothing in the SDK logs them.
         var observeToCore: (String) -> Void = { _ in }
@@ -53,7 +55,8 @@ final class SdkCoreShell {
     private var readyTimeoutItem: DispatchWorkItem?
     private lazy var calls = SdkCoreCalls(log: dependencies.log)
     private lazy var surveys = SdkCoreSurveyShows(
-        presenter: dependencies.presenter, queue: queue, send: { [unowned self] in self.sendToCore($0) })
+        presenter: dependencies.presenter, queue: queue, renderTimeout: dependencies.surveyRenderTimeout,
+        send: { [unowned self] in self.sendToCore($0) })
     private lazy var http = SdkCoreHTTPBridge(transport: dependencies.transport, log: dependencies.log)
     /// Per message type SDK Core sends; unknown types are ignored.
     private lazy var messageHandlers: [String: ([String: Any]) -> Void] = [

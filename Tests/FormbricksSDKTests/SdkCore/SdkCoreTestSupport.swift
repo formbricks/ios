@@ -331,6 +331,7 @@ extension SdkCoreShell {
         logs: LogRecorder,
         configuration: URLSessionConfiguration = StubURLProtocol.configuration(),
         readyTimeout: TimeInterval = 10,
+        surveyRenderTimeout: TimeInterval = 15,
         migration: OldSdkMigration? = nil,
         onWorkspaceRefreshed: @escaping () -> Void = {}
     ) -> SdkCoreShell {
@@ -342,6 +343,7 @@ extension SdkCoreShell {
             log: logs.record,
             onWorkspaceRefreshed: onWorkspaceRefreshed)
         dependencies.readyTimeout = readyTimeout
+        dependencies.surveyRenderTimeout = surveyRenderTimeout
         dependencies.observeToCore = logs.recordToCore
         if let migration {
             dependencies.oldSdkData = migration.handOver
