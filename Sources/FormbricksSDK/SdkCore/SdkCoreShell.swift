@@ -94,7 +94,9 @@ final class SdkCoreShell {
 
     // MARK: - Public operations (any thread)
 
-    /// Starts SDK Core for `appUrl`, unless it runs already. Only `appUrl`'s origin gets HTTP answers.
+    /// Starts SDK Core for `appUrl`, unless it runs already. Only the origin of the `appUrl` it started
+    /// with gets HTTP answers; a later `appUrl` counts only when SDK Core starts again, after `cleanup`
+    /// or a failed start.
     func start(appUrl: String, logLevel: LogLevel) {
         queue.async { self.startOnQueue(appUrl: appUrl, logLevel: logLevel) }
     }
@@ -164,13 +166,15 @@ final class SdkCoreShell {
             startAfterCleanup = (appUrl, logLevel)
             return
         }
-        self.appUrl = appUrl
-        appOrigin = SdkCoreOrigin(appUrl)
-        self.logLevel = logLevel
         switch state {
         case .loading, .ready:
+            // The running copy keeps the first server: SDK Core refuses a setup for another app URL
+            // until the app restarts, so answering the new origin would cut it off from its own.
             return
         case .idle, .broken:
+            self.appUrl = appUrl
+            appOrigin = SdkCoreOrigin(appUrl)
+            self.logLevel = logLevel
             load()
         }
     }

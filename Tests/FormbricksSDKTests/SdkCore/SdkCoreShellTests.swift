@@ -268,6 +268,32 @@ final class SdkCoreShellTests: XCTestCase {
         XCTAssertFalse(everything.contains("server body"))
     }
 
+    /// SDK Core refuses a setup for another app URL while it runs, so the shell keeps answering the first one.
+    func testAStartForAnotherAppUrlWhileRunningKeepsTheFirstOrigin() {
+        StubURLProtocol.answer { _, _ in .init(status: 200, headers: [:], body: Data()) }
+        let shell = startShell()
+        waitUntil("ready") { shell.currentState == .ready }
+        shell.start(appUrl: "https://other.formbricks.test", logLevel: .debug)
+        puppetSends(
+            [
+                [
+                    "type": "http.request", "id": "first", "method": "GET", "url": "\(Self.appUrl)/x",
+                    "headers": [String: String](), "timeoutMs": 10000,
+                ],
+                [
+                    "type": "http.request", "id": "other", "method": "GET", "url": "https://other.formbricks.test/x",
+                    "headers": [String: String](), "timeoutMs": 10000,
+                ],
+            ], through: shell)
+        waitUntil("both answered") { self.sentToCore(ofType: "http.response").count == 2 }
+
+        let responses = Dictionary(
+            uniqueKeysWithValues: sentToCore(ofType: "http.response").map { ($0["id"] as? String ?? "", $0) })
+        XCTAssertEqual(responses["first"]?["status"] as? Int, 200)
+        XCTAssertEqual(responses["other"]?["error"] as? String, "network")
+        XCTAssertEqual(StubURLProtocol.requests.map { $0.url?.host }, ["app.formbricks.test"])
+    }
+
     func testANetworkFailureIsANetworkError() {
         StubURLProtocol.answer { _, _ in nil }
         let shell = startShell()
