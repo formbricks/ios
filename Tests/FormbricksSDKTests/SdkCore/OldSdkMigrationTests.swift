@@ -231,6 +231,20 @@ final class OldSdkMigrationTests: XCTestCase {
         XCTAssertEqual(oldDefaults.string(forKey: "userIdKey"), "user-123")
     }
 
+    /// A setup ran even though SDK Core failed to start, so `cleanup` still logs the old user out.
+    func testCleanupAfterAFailedStartClearsTheOldUserKeys() throws {
+        try loadFixture("old-sdk-2.3-identified")
+        let shell = SdkCoreShell.forTesting(source: nil, logs: logs, migration: migration())
+        self.shell = shell
+        shell.start(appUrl: Self.appUrl, logLevel: .debug)
+        waitUntil("broken") { shell.currentState == .broken }
+
+        let done = expectation(description: "cleaned up")
+        shell.cleanup(waitForOperations: false) { done.fulfill() }
+        wait(for: [done], timeout: eventTimeout)
+        XCTAssertNil(oldDefaults.object(forKey: "userIdKey"))
+    }
+
     // MARK: - Helpers
 
     private func migration(storage: SdkCoreStorage = InMemorySdkCoreStorage()) -> OldSdkMigration {

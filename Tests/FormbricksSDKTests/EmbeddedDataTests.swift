@@ -81,6 +81,7 @@ final class EmbeddedDataTests: XCTestCase {
 
         let data = try XCTUnwrap(sentCommands("setEmbeddedData", count: 1).first?["data"] as? [String: Any])
         XCTAssertEqual(data["plan"] as? String, "pro")
+        _ = sentCommands("setup", count: 1)
         let names = logs.receivedCommands.map(\.name)
         XCTAssertLessThan(
             try XCTUnwrap(names.firstIndex(of: "setEmbeddedData")), try XCTUnwrap(names.firstIndex(of: "setup")),

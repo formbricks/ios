@@ -62,12 +62,12 @@ final class SdkCoreShell {
     private lazy var messageHandlers: [String: ([String: Any]) -> Void] = [
         "ready": { [unowned self] in self.handleReady($0) },
         "storage.save": { [unowned self] in
-            if let value = $0["value"] as? String { self.dependencies.storage.save(value) }
+            if let value = $0["value"] as? String { self.writeStorage(value) }
         },
-        "storage.remove": { [unowned self] _ in self.dependencies.storage.remove() },
+        "storage.remove": { [unowned self] _ in self.writeStorage(nil) },
         "http.request": { [unowned self] in self.answerHttp($0) },
         "command.result": { [unowned self] in self.settle($0) },
-        "survey.show": { [unowned self] in self.surveys.show($0) },
+        "survey.show": { [unowned self] in self.surveys.show($0, appOrigin: self.appOrigin) },
         "survey.close": { [unowned self] in self.surveys.close($0) },
         "survey.update": { [unowned self] in self.surveys.update($0) },
         "log": { [unowned self] in self.log($0) },
@@ -75,6 +75,10 @@ final class SdkCoreShell {
             if $0["name"] as? String == Self.workspaceRefreshedEvent { self.dependencies.onWorkspaceRefreshed() }
         },
     ]
+
+    /// Storage writes (nil removes) from a copy that has not passed `ready` yet, so a copy the shell
+    /// refuses can't change what the bundled copy starts with.
+    private var storageBeforeReady: [String?] = []
 
     private var isCleaningUp = false
     private var cleanupCompletions: [() -> Void] = []
@@ -119,6 +123,8 @@ final class SdkCoreShell {
                 self.calls.failAll(code: SdkCoreCommandResult.notSetupCode, message: "Cleaned up")
                 completion()
             case .broken:
+                // A setup ran, so the user is logged out as below.
+                self.dependencies.clearOldSdkUser()
                 self.state = .idle
                 completion()
             case .loading, .ready:
@@ -255,6 +261,7 @@ final class SdkCoreShell {
         readyTimeoutItem = nil
         engine?.stop()
         engine = nil
+        storageBeforeReady = []
         generation += 1
         surveys.reset()
     }
@@ -345,6 +352,12 @@ extension SdkCoreShell {
                 )
             } else {
                 dependencies.log(.error, "SDK Core threw: \(error)")
+                // No answer may come, so the command ends here; a late answer finds nothing to settle.
+                if message["type"] as? String == "command", let id = message["id"] as? String,
+                    let call = calls.answered(id)
+                {
+                    call.finish(.failure(code: "unknown", message: "SDK Core threw: \(error)"))
+                }
             }
         }
         return true
@@ -375,11 +388,22 @@ extension SdkCoreShell {
             return
         }
         state = .ready
+        let storageWrites = storageBeforeReady
+        storageBeforeReady = []
+        for value in storageWrites { writeStorage(value) }
         dependencies.log(.info, "SDK Core \(coreVersion) (\(kind)), protocol \(expected)")
         if let source {
             dependencies.loader.didStart(source)
         }
         for call in calls.takeWaiting() { send(call) }
+    }
+
+    private func writeStorage(_ value: String?) {
+        guard state == .ready else {
+            storageBeforeReady.append(value)
+            return
+        }
+        if let value { dependencies.storage.save(value) } else { dependencies.storage.remove() }
     }
 
     private func log(_ message: [String: Any]) {

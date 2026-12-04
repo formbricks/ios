@@ -71,6 +71,10 @@ extension Notification.Name {
 
         // A copy of SDK Core that failed to start is retried by the next setup, forced or not.
         guard !isInitialized || shell.currentState == .broken else {
+            // The appearance above still applies, so SDK Core gets it too.
+            if let appearance = config.appearance {
+                send("setAppearance", ["appearance": appearance.rawValue])
+            }
             let error = FormbricksSDKError(type: .sdkIsAlreadyInitialized)
             Formbricks.logger?.error(error.message)
             return
@@ -325,6 +329,8 @@ extension Notification.Name {
     /// ```
     @objc public static func logout() {
         guard requireInitialized() else { return }
+        // SDK Core drops the language with the user, so the next `setLanguage` must reach it.
+        language = "default"
         send("logout")
     }
 
@@ -405,9 +411,8 @@ extension Formbricks {
         if force {
             args["force"] = true
         }
-        if let appearance = config.appearance {
-            args["appearance"] = appearance.rawValue
-        }
+        // The app's current appearance, not only the config's: a new copy after `cleanup` starts at light.
+        args["appearance"] = AppearanceState.current.rawValue
         return args
     }
 

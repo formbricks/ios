@@ -146,10 +146,10 @@ final class SdkCoreShellTests: XCTestCase {
     /// A throw during `start` breaks the copy; a throw after `ready` is logged and the shell carries on.
     func testAThrowAfterReadyIsLoggedAndTheShellCarriesOn() {
         let shell = startShell()
-        shell.call("throw")
-        waitUntil("the throw was logged") {
-            self.logs.messages(at: .error).contains { $0.contains("thrown on purpose") }
+        guard case .failure(_, let message) = callAndWait(shell, "throw") else {
+            return XCTFail("a command SDK Core threw on still ends")
         }
+        XCTAssertTrue(message.contains("thrown on purpose"), message)
         XCTAssertEqual(callAndWait(shell, "track", args: ["code": "a"]), .ok)
         XCTAssertEqual(shell.currentState, .ready)
     }
@@ -181,6 +181,34 @@ final class SdkCoreShellTests: XCTestCase {
                 ["type": "storage.save", "value": "2"],
             ], through: shell)
         XCTAssertEqual(storage.read(), "2")
+        XCTAssertEqual(storage.operations, ["save", "remove", "save"])
+    }
+
+    /// Writes before `ready` wait for it: a refused copy changes nothing, an accepted one keeps its order.
+    func testStorageWritesBeforeReadyWaitForIt() {
+        let script = { (proto: Int) in
+            """
+            var formbricksSdkCore = { createSdkCore: function (host) { return { receive: function (json) {
+              var m = JSON.parse(json);
+              if (m.type === "start") {
+                host.send(JSON.stringify({ type: "storage.remove" }));
+                host.send(JSON.stringify({ type: "storage.save", value: "early" }));
+                host.send(JSON.stringify({ type: "ready", protocol: \(proto), coreVersion: "0.0.0" }));
+              } else if (m.type === "command") {
+                host.send(JSON.stringify({ type: "command.result", id: m.id, ok: true }));
+              }
+            } }; } };
+            """
+        }
+        storage.save("saved")
+        let refused = startShell(script(2))
+        waitUntil("refused") { refused.currentState == .broken }
+        XCTAssertEqual(storage.read(), "saved")
+        refused.shutDown()
+
+        let accepted = startShell(script(1))
+        waitUntil("ready") { accepted.currentState == .ready }
+        XCTAssertEqual(storage.read(), "early")
         XCTAssertEqual(storage.operations, ["save", "remove", "save"])
     }
 
@@ -264,8 +292,9 @@ final class SdkCoreShellTests: XCTestCase {
 
     // MARK: - Surveys
 
-    private let show1: [String: Any] = ["type": "survey.show", "id": "show-1", "props": SurveyProps.sample()]
-    private let show2: [String: Any] = ["type": "survey.show", "id": "show-2", "props": SurveyProps.sample()]
+    private let props = SurveyProps.sample(appUrl: SdkCoreShellTests.appUrl)
+    private lazy var show1: [String: Any] = ["type": "survey.show", "id": "show-1", "props": props]
+    private lazy var show2: [String: Any] = ["type": "survey.show", "id": "show-2", "props": props]
 
     private func ends(of id: String) -> [[String: Any]] {
         logs.received.filter {
@@ -280,9 +309,19 @@ final class SdkCoreShellTests: XCTestCase {
         puppetSends([show1, show2], through: shell)
         waitUntil("presented") { self.presenter.presentedProps.count == 1 && !self.ends(of: "show-2").isEmpty }
 
-        XCTAssertEqual(presenter.presentedProps.first as NSDictionary?, SurveyProps.sample() as NSDictionary)
+        XCTAssertEqual(presenter.presentedProps.first as NSDictionary?, props as NSDictionary)
         XCTAssertEqual(ends(of: "show-2").first?["reason"] as? String, "busy")
         XCTAssertTrue(ends(of: "show-1").isEmpty)
+    }
+
+    /// The page loads the renderer from `appUrl`, so a show for another origin fails and never presents.
+    func testAShowForAnotherOriginFails() {
+        let shell = startShell()
+        let foreign = SurveyProps.sample(appUrl: "https://elsewhere.test")
+        puppetSends([["type": "survey.show", "id": "show-1", "props": foreign]], through: shell)
+        waitUntil("failed") { !self.ends(of: "show-1").isEmpty }
+        XCTAssertEqual(ends(of: "show-1").first?["type"] as? String, "survey.failed")
+        XCTAssertTrue(presenter.presentedProps.isEmpty)
     }
 
     /// Exactly one end per show, whoever closes it first, and none for a show never sent.

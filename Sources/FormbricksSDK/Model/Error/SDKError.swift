@@ -23,7 +23,7 @@ public enum FormbricksSDKErrorType: Int {
         case .invalidAppUrl:
             return "Invalid App URL"
         case .unableToRefreshEnvironment:
-            return "Unable to refresh the environment object. Will try again in 10 minutes."
+            return "Unable to refresh the environment object."
         case .unableToPersistEnvironment:
             return "Unable to persist the environment object."
         case .unableToRetrieveEnvironment:

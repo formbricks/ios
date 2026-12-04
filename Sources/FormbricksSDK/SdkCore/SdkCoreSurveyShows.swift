@@ -29,7 +29,8 @@ final class SdkCoreSurveyShows {
         self.send = send
     }
 
-    func show(_ message: [String: Any]) {
+    /// The page loads the renderer from `props.appUrl`, so like HTTP it must be on `appOrigin`.
+    func show(_ message: [String: Any], appOrigin: SdkCoreOrigin?) {
         guard let id = message["id"] as? String else { return }
         guard openShowId == nil else {
             send(["type": "survey.failed", "id": id, "reason": "busy"])
@@ -37,6 +38,10 @@ final class SdkCoreSurveyShows {
         }
         guard let props = message["props"] as? [String: Any] else {
             send(["type": "survey.failed", "id": id, "reason": "survey.show carried no props"])
+            return
+        }
+        guard let appOrigin, SdkCoreOrigin(props["appUrl"] as? String ?? "") == appOrigin else {
+            send(["type": "survey.failed", "id": id, "reason": "survey.show's appUrl is not on the app URL's origin"])
             return
         }
         openShowId = id

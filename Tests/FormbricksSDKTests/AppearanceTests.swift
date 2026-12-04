@@ -81,6 +81,22 @@ final class AppearanceTests: XCTestCase {
             ["dark", "light", "system"], "An unknown value falls back to light, as before")
     }
 
+    /// SDK Core keeps the app's appearance: a setup without one sends the current one (a new copy after
+    /// `cleanup` starts at light), and a refused repeat setup still passes its own on.
+    func testSdkCoreAlwaysGetsTheCurrentAppearance() {
+        Formbricks.setAppearance(.dark)
+        let builder = { FormbricksConfig.Builder(appUrl: "https://app.formbricks.com", workspaceId: "ws") }
+        Formbricks.setup(with: builder().build())
+        Formbricks.setup(with: builder().set(appearance: .system).build())
+
+        waitUntil("both reached SDK Core") {
+            self.logs.receivedCommands.filter { $0.name == "setAppearance" }.count == 2
+        }
+        let calls = logs.receivedCommands.filter { $0.name == "setup" || $0.name == "setAppearance" }
+        XCTAssertEqual(calls.map(\.name), ["setAppearance", "setup", "setAppearance"])
+        XCTAssertEqual(calls.map { $0.args["appearance"] as? String }, ["dark", "dark", "system"])
+    }
+
     func testChangeIsAnnouncedToOpenSurveys() {
         let announced = expectation(forNotification: AppearanceState.didChange, object: nil)
         Formbricks.setAppearance("dark")

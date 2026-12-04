@@ -19,11 +19,12 @@ final class FakeScriptMessage: WKScriptMessage {
 /// `survey.show` props shaped like the ones SDK Core sends.
 enum SurveyProps {
     static func sample(
-        overlay: String = "none", appearance: String = "light", survey: [String: Any]? = nil
+        overlay: String = "none", appearance: String = "light", survey: [String: Any]? = nil,
+        appUrl: String = "https://example.com"
     ) -> [String: Any] {
         [
             "survey": survey ?? ["id": "survey-1", "name": "Sample", "questions": [Any]()],
-            "appUrl": "https://example.com",
+            "appUrl": appUrl,
             "workspaceId": "workspace-1",
             "contactId": "contact-1",
             "isBrandingEnabled": true,

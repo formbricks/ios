@@ -221,13 +221,24 @@ final class StubURLProtocol: URLProtocol {
         DispatchQueue.global().asyncAfter(deadline: .now() + reply.delay) { self.deliver(response, reply.body) }
     }
 
+    /// Set by `stopLoading`: a delayed reply must not reach a request that was cancelled.
+    private var isStopped = false
+
     private func deliver(_ response: HTTPURLResponse, _ body: Data) {
+        Self.lock.lock()
+        let stopped = isStopped
+        Self.lock.unlock()
+        guard !stopped else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        Self.lock.lock()
+        isStopped = true
+        Self.lock.unlock()
+    }
 
     private static func readAll(_ stream: InputStream) -> Data {
         stream.open()

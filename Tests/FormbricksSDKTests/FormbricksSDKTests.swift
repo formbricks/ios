@@ -156,6 +156,18 @@ final class FormbricksSDKTests: XCTestCase {
         XCTAssertEqual(attributes[3] as NSDictionary, ["a": "b", "n": 1] as NSDictionary)
     }
 
+    /// SDK Core drops the language with the user, so the same language after `logout` is sent again.
+    func testLogoutForgetsTheLanguage() {
+        setUpSdk()
+        Formbricks.setLanguage("de")
+        Formbricks.logout()
+        XCTAssertEqual(Formbricks.language, "default")
+        Formbricks.setLanguage("de")
+
+        let sent = commands(waitingFor: "setLanguage", count: 2)
+        XCTAssertEqual(sent.map(\.name), ["setup", "setLanguage", "logout", "setLanguage"])
+    }
+
     // MARK: - track
 
     /// The completion runs for every result, on the main thread.
@@ -217,7 +229,7 @@ final class FormbricksSDKTests: XCTestCase {
     // MARK: - cleanup
 
     /// `cleanup` sends SDK Core `cleanup`, then `stop`, and a setup right after starts a fresh copy.
-    func testCleanupThenStopThenAFreshStart() {
+    func testCleanupThenStopThenAFreshStart() throws {
         setUpSdk()
         _ = commands(waitingFor: "setup")
 
@@ -245,6 +257,9 @@ final class FormbricksSDKTests: XCTestCase {
             self.logs.received.filter { $0["type"] as? String == "start" }.count == 2
                 && self.logs.receivedCommands.filter { $0.name == "setup" }.count == 2
         }
+        let afterRestart = logs.received
+        let restart = afterRestart.indices.last { afterRestart[$0]["type"] as? String == "start" }
+        XCTAssertLessThan(try XCTUnwrap(stop), try XCTUnwrap(restart), "the old copy stops before the new one starts")
         XCTAssertEqual(Formbricks.shell.currentState, .ready)
     }
 
