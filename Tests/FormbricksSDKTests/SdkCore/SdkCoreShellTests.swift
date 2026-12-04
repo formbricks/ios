@@ -309,6 +309,24 @@ final class SdkCoreShellTests: XCTestCase {
         XCTAssertEqual(sentToCore(ofType: "http.response").first?["error"] as? String, "network")
     }
 
+    func testARedirectIsFollowedOnlyOnTheSameOrigin() throws {
+        let transport = URLSessionSdkCoreTransport()
+        let task = URLSession(configuration: .ephemeral).dataTask(with: try XCTUnwrap(URL(string: "\(Self.appUrl)/a")))
+        let response = try XCTUnwrap(
+            HTTPURLResponse(
+                url: try XCTUnwrap(task.originalRequest?.url), statusCode: 302, httpVersion: nil, headerFields: nil))
+        func followed(to target: String) throws -> URLRequest? {
+            var followed: URLRequest?
+            transport.urlSession(
+                .shared, task: task, willPerformHTTPRedirection: response,
+                newRequest: URLRequest(url: try XCTUnwrap(URL(string: target)))
+            ) { followed = $0 }
+            return followed
+        }
+        XCTAssertEqual(try followed(to: "\(Self.appUrl)/b")?.url?.absoluteString, "\(Self.appUrl)/b")
+        XCTAssertNil(try followed(to: "https://elsewhere.test/b"))
+    }
+
     func testOrigins() {
         XCTAssertEqual(SdkCoreOrigin("https://A.example.com/path"), SdkCoreOrigin("https://a.example.com:443"))
         XCTAssertNotEqual(SdkCoreOrigin("https://a.example.com"), SdkCoreOrigin("http://a.example.com"))
