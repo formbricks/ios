@@ -90,7 +90,9 @@ final class OldSdkJourneyTests: XCTestCase {
         wait(for: [loggedOut], timeout: eventTimeout)
 
         let after = standard.dictionaryRepresentation() as NSDictionary
-        for case let key as String in after.allKeys {
+        // The simulator can write its own keyboard settings into the global domain mid-test; the SDK never writes there.
+        let systemKeys = Set((standard.persistentDomain(forName: UserDefaults.globalDomain) ?? [:]).keys)
+        for case let key as String in after.allKeys where !systemKeys.contains(key) {
             XCTAssertEqual(after[key] as? NSObject, before[key] as? NSObject, "\(key) was written")
         }
         XCTAssertNil(standard.object(forKey: "workspaceResponseObjectKey"))
