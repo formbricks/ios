@@ -491,4 +491,48 @@ final class SdkCoreShellTests: XCTestCase {
             (4...103).map { "\($0)" })
         XCTAssertEqual(logs.messages(at: .warning).filter { $0.hasPrefix("Dropped") }.count, 3)
     }
+
+    /// A cleanup that doesn't wait drops the calls still waiting for `ready`, as 2.3 cancelled its queue;
+    /// only the cleanup reaches SDK Core, which logs the user out.
+    func testACleanupThatDoesNotWaitDropsTheCallsWaitingForReady() {
+        let (answers, commands) = cleanUpBeforeReady(waitForOperations: false)
+        XCTAssertEqual(answers, ["failed setup", "failed track"])
+        XCTAssertEqual(commands, ["cleanup"])
+    }
+
+    func testACleanupThatWaitsSendsTheCallsWaitingForReadyFirst() {
+        let (answers, commands) = cleanUpBeforeReady(waitForOperations: true)
+        XCTAssertEqual(answers, ["ok setup", "ok track"])
+        XCTAssertEqual(commands, ["setup", "track", "cleanup"])
+    }
+
+    /// Calls `setup` and `track`, then `cleanup`, all before a slow `ready`. Returns how the two calls
+    /// ended and the commands SDK Core got.
+    private func cleanUpBeforeReady(waitForOperations: Bool) -> (answers: [String], commands: [String]) {
+        let slowReady = """
+            var formbricksSdkCore = { createSdkCore: function (host) { return { receive: function (json) {
+              var m = JSON.parse(json);
+              if (m.type === "start") {
+                setTimeout(function () {
+                  host.send(JSON.stringify({ type: "ready", protocol: 1, coreVersion: "0.0.0-slow" }));
+                }, 300);
+              } else if (m.type === "command") {
+                host.send(JSON.stringify({ type: "command.result", id: m.id, ok: true }));
+              }
+            } }; } };
+            """
+        let shell = startShell(slowReady)
+        let answers = MessageCollector()
+        let done = expectation(description: "cleaned up")
+        done.expectedFulfillmentCount = 3
+        for name in ["setup", "track"] {
+            shell.call(name) { result in
+                answers.append(result == .ok ? "ok \(name)" : "failed \(name)")
+                done.fulfill()
+            }
+        }
+        shell.cleanup(waitForOperations: waitForOperations) { done.fulfill() }
+        wait(for: [done], timeout: eventTimeout)
+        return (answers.messages, sentToCore(ofType: "command").compactMap { $0["name"] as? String })
+    }
 }

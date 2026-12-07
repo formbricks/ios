@@ -136,6 +136,12 @@ final class SdkCoreShell {
                 self.cleanupCompletions.append(completion)
                 guard !self.isCleaningUp else { return }
                 self.isCleaningUp = true
+                if !waitForOperations {
+                    // As 2.3's `cancelAllOperations()`: calls still waiting for `ready` never reach SDK Core.
+                    for call in self.calls.takeWaiting() {
+                        call.finish(.failure(code: SdkCoreCommandResult.notSetupCode, message: "Cleaned up"))
+                    }
+                }
                 let call = self.makeCall("cleanup", args: ["waitForOperations": waitForOperations]) { _ in
                     self.finishCleanup()
                 }
