@@ -100,12 +100,14 @@ final class SdkCoreLoader: SdkCoreLoading {
         }
     }
 
+    /// The note is cleared synchronously too, so a start right after this one never takes the copy for a crashed one.
     func didStart(_ source: SdkCoreSource) {
+        queue.sync {
+            guard let appUrl, source.kind == .downloaded else { return }
+            store.clearStartingNote(for: appUrl)
+        }
         queue.async {
             guard let appUrl = self.appUrl else { return }
-            if source.kind == .downloaded {
-                self.store.clearStartingNote(for: appUrl)
-            }
             guard !self.readManifestThisStart else { return }
             self.readManifestThisStart = true
             self.update(appUrl, isFirstStart: false) { _ in }

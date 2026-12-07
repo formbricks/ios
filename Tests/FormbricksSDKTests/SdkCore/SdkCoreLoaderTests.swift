@@ -424,6 +424,27 @@ final class SdkCoreLoaderTests: XCTestCase {
         XCTAssertTrue(logs.messages(at: .error).contains { $0.contains("bundled broke") })
     }
 
+    /// A quit right after `ready` must not leave the note behind, or the next start deletes a good copy.
+    func testTheCrashGuardNoteIsGoneOnceDidStartReturns() throws {
+        let copy = FakeCopy(version: "1.3.0")
+        storeCopy(copy)
+        let loader = SdkCoreLoader(
+            store: store, fetcher: URLSessionSdkCoreTransport(configuration: StubURLProtocol.configuration()),
+            bundled: { nil }, log: logs.record)
+        let picked = expectation(description: "the stored copy is picked")
+        var source: SdkCoreSource?
+        loader.pickCopy(appUrl: appUrl) {
+            source = $0
+            picked.fulfill()
+        }
+        wait(for: [picked], timeout: 5)
+        let stored = try XCTUnwrap(source)
+        loader.willStart(stored)
+        XCTAssertEqual(store.startingNote(for: appUrl), copy.sha256)
+        loader.didStart(stored)
+        XCTAssertNil(store.startingNote(for: appUrl))
+    }
+
     /// A stored copy that was starting when the app died counts as bad on the next start.
     func testTheCrashGuard() {
         let hanging = FakeCopy(version: "1.3.0", onStart: "")
