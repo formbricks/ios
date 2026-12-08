@@ -152,6 +152,7 @@ final class FormbricksSDKTests: XCTestCase {
             ],
             "the same language twice is sent once")
         let attributes = sent.compactMap { $0.args["attributes"] as? [String: Any] }
+        XCTAssertEqual(attributes.count, 4, "every setAttributes call carries its attributes")
         XCTAssertEqual(attributes[0]["plan"] as? String, "pro")
         XCTAssertEqual(attributes[1]["score"] as? Double, 42.5)
         XCTAssertEqual(attributes[2]["signedUpAt"] as? String, ISO8601DateFormatter().string(from: signup))

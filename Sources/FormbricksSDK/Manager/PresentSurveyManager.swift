@@ -25,6 +25,10 @@ final class PresentSurveyManager: SdkCoreSurveyPresenting {
     /// Held strongly: a window with no other owner is released and the survey disappears. Only used
     /// for the no-overlay path, where the survey cannot be a presented view controller.
     private var passthroughWindow: PassthroughWindow?
+    /// The modal whose present animation is still running. UIKit drops a dismiss made during it, so
+    /// `dismissView` leaves that one to the presentation's completion (`modalDismissedWhilePresenting`).
+    private weak var modalBeingPresented: UIViewController?
+    private weak var modalDismissedWhilePresenting: UIViewController?
 
     /// Where a survey is shown. Swappable because unit tests run with no window scene, where the
     /// real lookup always comes back empty.
@@ -177,15 +181,31 @@ final class PresentSurveyManager: SdkCoreSurveyPresenting {
         controller.modalTransitionStyle = .crossDissolve
         controller.view.backgroundColor = .clear
         self.viewController = controller
-        presenter.present(controller, animated: true)
+        modalBeingPresented = controller
+        presenter.present(controller, animated: true) { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            self.modalPresentationFinished(controller)
+        }
         return true
+    }
+
+    /// The modal's present animation finished: a dismiss made during it runs now.
+    func modalPresentationFinished(_ controller: UIViewController) {
+        if modalBeingPresented === controller { modalBeingPresented = nil }
+        guard modalDismissedWhilePresenting === controller else { return }
+        modalDismissedWhilePresenting = nil
+        controller.dismiss(animated: true)
     }
 
     /// Dismiss the webview, whichever way it was shown.
     func dismissView() {
         let tearDown = { [weak self] in
             guard let self = self else { return }
-            self.viewController?.dismiss(animated: true)
+            if let modal = self.viewController, modal === self.modalBeingPresented {
+                self.modalDismissedWhilePresenting = modal
+            } else {
+                self.viewController?.dismiss(animated: true)
+            }
             // Drop the window as well, or a no-overlay survey leaves an invisible one over the app.
             // Clearing `rootViewController` first releases the hosting controller and the WebView.
             self.passthroughWindow?.isHidden = true

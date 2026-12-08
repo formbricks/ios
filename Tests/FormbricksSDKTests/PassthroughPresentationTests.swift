@@ -116,6 +116,36 @@ final class PassthroughPresentationTests: XCTestCase {
         withExtendedLifetime(window) {}
     }
 
+    /// Records dismissals instead of running them: the test runner's scene never finishes a transition.
+    private final class DismissRecorder: UIViewController {
+        var dismissals = 0
+        override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+            dismissals += 1
+        }
+    }
+
+    func testAnOverlaySurveyClosedDuringItsPresentAnimationIsDismissedOnceItIsUp() throws {
+        let (manager, window) = manager(presentingIn: UIViewController())
+        let survey = DismissRecorder()
+        manager.makeSurveyController = { _ in survey }
+        manager.present(props: props(overlay: "dark")) { _ in }
+        let presented = expectation(description: "Present ran")
+        DispatchQueue.main.async { presented.fulfill() }
+        wait(for: [presented], timeout: eventTimeout)
+
+        // A logout or user switch lands during the cross-dissolve: UIKit would drop this dismiss.
+        manager.dismissView()
+        XCTAssertEqual(survey.dismissals, 0, "held until the present animation finishes")
+
+        manager.modalPresentationFinished(survey)
+        XCTAssertEqual(survey.dismissals, 1)
+
+        // Once it is up, a dismiss runs at once.
+        manager.dismissView()
+        XCTAssertEqual(survey.dismissals, 2)
+        withExtendedLifetime(window) {}
+    }
+
     func testOverlaySurveyIsNotPresentedOverAnAlert() throws {
         let alert = UIAlertController(title: "Busy", message: nil, preferredStyle: .alert)
         let (manager, window) = manager(presentingIn: alert)
