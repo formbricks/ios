@@ -258,9 +258,17 @@ final class SdkCoreShell {
     /// No copy runs; the next `start` tries again.
     private func breakDown(_ reason: String) {
         dependencies.log(.error, "\(reason). Surveys stay off until the next setup.")
+        if calls.hasUnanswered("logout") { forgetSavedState() }
         tearDownEngine(sendStop: false)
         state = .broken
         calls.failAll(code: SdkCoreCommandResult.notSetupCode, message: reason)
+    }
+
+    /// A `logout` with no SDK Core to run it. 2.3 cleared the user at once; the saved string is SDK
+    /// Core's and the shell can't take the user out of it alone, so all of it goes, and the next setup
+    /// fetches the workspace again. Otherwise the next start would bring the user back.
+    private func forgetSavedState() {
+        dependencies.storage.remove()
     }
 
     private func tearDownEngine(sendStop: Bool) {
@@ -305,6 +313,9 @@ extension SdkCoreShell {
 
     private func enqueueOrSend(_ call: SdkCoreCall) {
         switch state {
+        case .broken where call.name == "logout":
+            forgetSavedState()
+            call.finish(.ok)
         case .broken:
             call.finish(.failure(code: SdkCoreCommandResult.notSetupCode, message: "SDK Core didn't load"))
         case .ready:

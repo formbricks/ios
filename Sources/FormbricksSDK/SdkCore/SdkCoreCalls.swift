@@ -55,6 +55,11 @@ final class SdkCoreCalls {
         for call in other.takeWaiting() { wait(call) }
     }
 
+    /// Whether a `name` call waits here or was sent and not yet answered.
+    func hasUnanswered(_ name: String) -> Bool {
+        waiting.contains { $0.name == name } || inFlight.values.contains { $0.name == name }
+    }
+
     func sent(_ call: SdkCoreCall) {
         inFlight[call.id] = call
     }

@@ -166,6 +166,27 @@ final class SdkCoreShellTests: XCTestCase {
         XCTAssertEqual(logs.messages(at: .error).filter { $0.contains("start failed") }.count, 1)
     }
 
+    func testALogoutWaitingWhenTheCopyBreaksRemovesTheSavedState() {
+        storage.save("user-1")
+        let silent = "var formbricksSdkCore = { createSdkCore: function () { return { receive: function () {} }; } };"
+        let shell = startShell(silent, readyTimeout: 0.3)
+
+        XCTAssertEqual(callAndWait(shell, "logout").map(isNotSetup), true)
+        XCTAssertEqual(shell.currentState, .broken)
+        XCTAssertNil(storage.read())
+    }
+
+    func testALogoutWhileBrokenRemovesTheSavedStateAndSucceeds() {
+        let silent = "var formbricksSdkCore = { createSdkCore: function () { return { receive: function () {} }; } };"
+        let shell = startShell(silent, readyTimeout: 0.3)
+        waitUntil("broken") { shell.currentState == .broken }
+        storage.save("user-1")
+
+        XCTAssertEqual(callAndWait(shell, "logout"), .ok)
+        XCTAssertNil(storage.read())
+        XCTAssertEqual(callAndWait(shell, "track", args: ["code": "a"]).map(isNotSetup), true)
+    }
+
     private func isNotSetup(_ result: SdkCoreCommandResult) -> Bool {
         if case .failure(let code, _) = result { return code == "not_setup" }
         return false
