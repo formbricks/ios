@@ -23,13 +23,17 @@ final class SdkCoreShell {
         /// `start.oldSdkData`: `OldSdkMigration.handOver`.
         var oldSdkData: () -> [String: Any]? = { nil }
         /// On `logout` and `cleanup`: `OldSdkMigration.clearOldUserKeys`.
-        var clearOldSdkUser: () -> Void = {}
+        var clearOldSdkUser: () -> Void = {
+            // No-op by default.
+        }
         var readyTimeout: TimeInterval = 10
         /// How long a shown survey may take to render before it ends as failed.
         var surveyRenderTimeout: TimeInterval = 15
         /// Sees every message sent to SDK Core, for tests. Messages can carry user ids and attributes,
         /// so nothing in the SDK logs them.
-        var observeToCore: (String) -> Void = { _ in }
+        var observeToCore: (String) -> Void = { _ in
+            // No-op by default.
+        }
     }
 
     enum State: Equatable {

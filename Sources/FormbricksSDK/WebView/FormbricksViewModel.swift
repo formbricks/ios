@@ -22,7 +22,9 @@ final class FormbricksViewModel: ObservableObject {
     /// fields a shell may add (see `rendererProps`).
     init(
         props: [String: Any], traitSource: UITraitEnvironment? = nil,
-        onEvent: @escaping (SurveyShowEvent) -> Void = { _ in }
+        onEvent: @escaping (SurveyShowEvent) -> Void = { _ in
+            // No-op by default.
+        }
     ) {
         self.traitSource = traitSource
         self.onEvent = onEvent

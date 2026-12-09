@@ -110,7 +110,9 @@ final class SdkCoreLoader: SdkCoreLoading {
             guard let appUrl = self.appUrl else { return }
             guard !self.readManifestThisStart else { return }
             self.readManifestThisStart = true
-            self.update(appUrl, isFirstStart: false) { _ in }
+            self.update(appUrl, isFirstStart: false) { _ in
+                // A new copy is for the next start; this start already runs its own.
+            }
         }
     }
 

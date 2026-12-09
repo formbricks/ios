@@ -74,7 +74,7 @@ final class URLSessionSdkCoreTransport: NSObject, SdkCoreHTTPTransport, URLSessi
     }
 
     func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        _: URLSession, task: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
     ) {
         let sameOrigin = SdkCoreOrigin(task.originalRequest?.url) == SdkCoreOrigin(request.url)

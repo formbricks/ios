@@ -12,7 +12,9 @@ struct SurveyWebView: UIViewRepresentable {
     weak var traitSource: UITraitEnvironment?
     /// Only set for a no-overlay survey — see `FormbricksView`.
     var layoutRelay: SurveyLayoutRelay?
-    var onEvent: (SurveyShowEvent) -> Void = { _ in }
+    var onEvent: (SurveyShowEvent) -> Void = { _ in
+        // No-op by default.
+    }
 
     /// Assemble the WKWebView with the necessary configuration.
     public func makeUIView(context: Context) -> WKWebView {
@@ -101,7 +103,11 @@ extension SurveyWebView {
         private var stopObservingTraitSource: (() -> Void)?
         private let onEvent: (SurveyShowEvent) -> Void
 
-        init(onEvent: @escaping (SurveyShowEvent) -> Void = { _ in }) {
+        init(
+            onEvent: @escaping (SurveyShowEvent) -> Void = { _ in
+                // No-op by default.
+            }
+        ) {
             self.onEvent = onEvent
         }
 
@@ -237,7 +243,10 @@ final class JsMessageHandler: NSObject, WKScriptMessageHandler {
     private let onSurveyRendered: (() -> Void)?
 
     init(
-        layoutRelay: SurveyLayoutRelay? = nil, onEvent: @escaping (SurveyShowEvent) -> Void = { _ in },
+        layoutRelay: SurveyLayoutRelay? = nil,
+        onEvent: @escaping (SurveyShowEvent) -> Void = { _ in
+            // No-op by default.
+        },
         onSurveyRendered: (() -> Void)? = nil
     ) {
         self.layoutRelay = layoutRelay

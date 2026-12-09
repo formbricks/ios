@@ -53,10 +53,13 @@ final class SdkCoreSurveyShows {
         let presenter = presenter
         DispatchQueue.main.async {
             presenter.present(props: props) { [weak self] event in
-                guard let self else { return }
-                self.queue.async { self.handle(event, showId: id, epoch: showEpoch) }
+                self?.receive(event, showId: id, epoch: showEpoch)
             }
         }
+    }
+
+    private func receive(_ event: SurveyShowEvent, showId: String, epoch eventEpoch: Int) {
+        queue.async { self.handle(event, showId: showId, epoch: eventEpoch) }
     }
 
     func close(_ message: [String: Any]) {

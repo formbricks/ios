@@ -114,7 +114,10 @@ final class PresentSurveyManager: SdkCoreSurveyPresenting {
     /// a frame-based window instead. Returns the relay so a test can play the renderer's part.
     @discardableResult
     func installPassthroughWindow(
-        _ window: PassthroughWindow, props: [String: Any], onEvent: @escaping (SurveyShowEvent) -> Void = { _ in }
+        _ window: PassthroughWindow, props: [String: Any],
+        onEvent: @escaping (SurveyShowEvent) -> Void = { _ in
+            // No-op by default.
+        }
     ) -> SurveyLayoutRelay {
         let relay = SurveyLayoutRelay()
         let viewModel = FormbricksViewModel(props: props, traitSource: keyWindow(), onEvent: onEvent)
