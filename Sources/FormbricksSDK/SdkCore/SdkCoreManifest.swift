@@ -22,7 +22,7 @@ struct SdkCoreManifest: Decodable, Equatable {
 
     /// `<appUrl>/js/sdk/mobile.json`. A path in the app URL (a server under `BASE_PATH`) is kept.
     static func url(appUrl: String) -> URL? {
-        URL(string: SdkCoreAppUrl.normalized(appUrl) + "/js/sdk/mobile.json")
+        URL(string: SdkCoreAppUrl.normalized(appUrl) + "/js/sdk/mobile.json")  // NOSONAR: fixed by the server
     }
 
     func copy(forProtocol protocolVersion: Int) -> SdkCoreManifestCopy? {
