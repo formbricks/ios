@@ -60,14 +60,15 @@ final class SdkCoreConformanceTests: XCTestCase {
         storage.clear()
         callAndWait(removed.shell, "track", args: ["code": "conformance:arm:queue"], timeout: Self.runTimeout)
 
-        // 5. restart, then 105 calls right away, before `ready`.
+        // 5. restart, then a setup and 105 calls right away, before `ready`. The setup is kept.
         let queue = start(source)
+        queue.shell.call("setup", args: ["appUrl": Self.appUrl, "workspaceId": "conformance-workspace"])
         for call in 1...105 {
             queue.shell.call("track", args: ["code": "conformance:queue:\(call)"])
         }
         waitForRun("queue", in: queue.logs)
         XCTAssertEqual(
-            queue.logs.messages(at: .warning).filter { $0.hasPrefix("Dropped \"track\"") }.count, 5,
+            queue.logs.messages(at: .warning).filter { $0.hasPrefix("Dropped \"track\"") }.count, 6,
             "The shell warns once per dropped call")
 
         // 6. Clear storage, start, arm. 7. Restart: the copy answers protocol 2 and must be refused.

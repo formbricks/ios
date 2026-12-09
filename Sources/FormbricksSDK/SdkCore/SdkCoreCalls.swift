@@ -22,7 +22,8 @@ struct SdkCoreCall {
 }
 
 /// The calls that wait for SDK Core, and those sent but not yet answered. Calls made before `ready`
-/// wait here, at most `limit` of them: the oldest is dropped with a warning (spec section 3).
+/// wait here, at most `limit` of them: the oldest is dropped with a warning (spec section 3), but
+/// never a `setup`, since SDK Core refuses every other call until it has run.
 ///
 /// Not thread-safe: the shell uses it on its queue only.
 final class SdkCoreCalls {
@@ -39,7 +40,7 @@ final class SdkCoreCalls {
     func wait(_ call: SdkCoreCall) {
         waiting.append(call)
         guard waiting.count > Self.limit else { return }
-        let dropped = waiting.removeFirst()
+        let dropped = waiting.remove(at: waiting.firstIndex { $0.name != "setup" } ?? 0)
         log(.warning, "Dropped \"\(dropped.name)\": \(Self.limit) calls already wait for SDK Core")
         dropped.finish(.failure(code: SdkCoreCommandResult.droppedCode, message: "Too many calls waited for SDK Core"))
     }
