@@ -5,7 +5,6 @@ import SwiftUI
 
 /// SwiftUI wrapper for the WKWebView to display a survey.
 struct SurveyWebView: UIViewRepresentable {
-    let surveyId: String
     let htmlString: String
     /// What the survey opened with (`light` / `dark`), so the first change is only sent when it differs.
     var initialAppearance: String = "light"
@@ -13,28 +12,24 @@ struct SurveyWebView: UIViewRepresentable {
     weak var traitSource: UITraitEnvironment?
     /// Only set for a no-overlay survey — see `FormbricksView`.
     var layoutRelay: SurveyLayoutRelay?
+    var onEvent: (SurveyShowEvent) -> Void = { _ in
+        // No-op by default.
+    }
 
     /// Assemble the WKWebView with the necessary configuration.
     public func makeUIView(context: Context) -> WKWebView {
-        clean()
-
         // Add javascript message handlers
         let userContentController = WKUserContentController()
         userContentController.add(LoggingMessageHandler(), name: "logging")
         let coordinator = context.coordinator
         userContentController.add(
             JsMessageHandler(
-                surveyId: surveyId, layoutRelay: layoutRelay,
+                layoutRelay: layoutRelay, onEvent: onEvent,
                 onSurveyRendered: { [weak coordinator] in coordinator?.surveyDidRender() }), name: "jsMessage")
         userContentController.addUserScript(
             WKUserScript(source: overrideConsole, injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
-        let webViewConfig = WKWebViewConfiguration()
-        webViewConfig.userContentController = userContentController
-        // Full-size iPads would otherwise load the survey in desktop-class mode, where WebKit ignores
-        // the page's `-webkit-text-size-adjust` and the text stops following Dynamic Type
-        // (see `SurveyTextScale`). iPhones and the iPad mini are in mobile mode already.
-        webViewConfig.defaultWebpagePreferences.preferredContentMode = .mobile
+        let webViewConfig = Self.makeConfiguration(userContentController: userContentController)
 
         let webView = SurveyWKWebView(frame: .zero, configuration: webViewConfig)
         webView.configuration.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -65,7 +60,7 @@ struct SurveyWebView: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        return Coordinator()
+        return Coordinator(onEvent: onEvent)
     }
 
     /// Called automatically by SwiftUI when the view is torn down.
@@ -80,24 +75,18 @@ struct SurveyWebView: UIViewRepresentable {
         Formbricks.logger?.debug("SurveyWebView: Dismantled")
     }
 
-    /// Clean up cookies and website data.
-    func clean() {
-        HTTPCookieStorage.shared.removeCookies(since: Date.distantPast)
-        WKWebsiteDataStore.default().fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
-            self.remove(records)
-        }
-    }
-
-    private func remove(_ records: [WKWebsiteDataRecord]) {
-        for record in records {
-            WKWebsiteDataStore.default().removeData(
-                ofTypes: record.dataTypes, for: [record],
-                completionHandler: {
-                    // This completion handler is intentionally empty since we only need to
-                    // ensure the data is removed. No additional actions are required after
-                    // the website data has been cleared.
-                })
-        }
+    /// The survey's own configuration. Its data store is non-persistent: the survey's cookies and
+    /// storage live only as long as the WebView, and nothing the host app keeps in its own cookies or
+    /// web data is read or deleted (the 2.3 SDK wiped both on every survey; ENG-7678).
+    static func makeConfiguration(userContentController: WKUserContentController) -> WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController = userContentController
+        configuration.websiteDataStore = .nonPersistent()
+        // Full-size iPads would otherwise load the survey in desktop-class mode, where WebKit ignores
+        // the page's `-webkit-text-size-adjust` and the text stops following Dynamic Type
+        // (see `SurveyTextScale`). iPhones and the iPad mini are in mobile mode already.
+        configuration.defaultWebpagePreferences.preferredContentMode = .mobile
+        return configuration
     }
 }
 
@@ -112,6 +101,15 @@ extension SurveyWebView {
         private weak var traitSource: UITraitEnvironment?
         private var observers: [NSObjectProtocol] = []
         private var stopObservingTraitSource: (() -> Void)?
+        private let onEvent: (SurveyShowEvent) -> Void
+
+        init(
+            onEvent: @escaping (SurveyShowEvent) -> Void = { _ in
+                // No-op by default.
+            }
+        ) {
+            self.onEvent = onEvent
+        }
 
         /// Follows `Formbricks.setAppearance` and, for `system`, the app's theme. Every listener
         /// lives exactly as long as the WebView: `detach` runs when the survey is dismantled.
@@ -158,6 +156,30 @@ extension SurveyWebView {
         func surveyDidRender() {
             surveyRendered = true
             syncAppearance()  // sends only if the value changed while loading
+        }
+
+        // A page that never loads, or whose process dies, would otherwise leave the show open.
+        func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
+            pageFailedToLoad(error)
+        }
+
+        func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
+            pageFailedToLoad(error)
+        }
+
+        func webViewWebContentProcessDidTerminate(_: WKWebView) {
+            onEvent(.failed(reason: "the survey page's web process stopped"))
+        }
+
+        private func pageFailedToLoad(_ error: Error) {
+            // A navigation this delegate cancelled (an external link) is not the survey failing; 102 is
+            // WebKit's "frame load interrupted by policy change". The render timer still backs both.
+            let nsError = error as NSError
+            if nsError.code == NSURLErrorCancelled || (nsError.domain == "WebKitErrorDomain" && nsError.code == 102) {
+                return
+            }
+            Formbricks.logger?.error("The survey page failed to load: \(error.localizedDescription)")
+            onEvent(.failed(reason: "the survey page failed to load"))
         }
 
         // webView function handles Javascipt alert
@@ -215,21 +237,20 @@ extension SurveyWebView {
 /// Handle messages coming from the Javascript in the WebView.
 final class JsMessageHandler: NSObject, WKScriptMessageHandler {
 
-    let surveyId: String
     /// Where card rects go. Nil for an overlaid survey, whose backdrop blocks the host app anyway.
     private let layoutRelay: SurveyLayoutRelay?
+    private let onEvent: (SurveyShowEvent) -> Void
     private let onSurveyRendered: (() -> Void)?
 
-    /// Interaction sources already refreshed during this presentation. One handler is created
-    /// per WebView, so this is scoped to a single survey showing. The surveys library guards
-    /// `onResponseCreated` itself, but `onFinished` is not guarded there, and a self-hosted
-    /// server may serve an older bundle — so gate the refresh on our side too. Only the
-    /// refresh is gated; the existing displays/responses bookkeeping keeps its behaviour.
-    private var refreshedSources: Set<InteractionSource> = []
-
-    init(surveyId: String, layoutRelay: SurveyLayoutRelay? = nil, onSurveyRendered: (() -> Void)? = nil) {
-        self.surveyId = surveyId
+    init(
+        layoutRelay: SurveyLayoutRelay? = nil,
+        onEvent: @escaping (SurveyShowEvent) -> Void = { _ in
+            // No-op by default.
+        },
+        onSurveyRendered: (() -> Void)? = nil
+    ) {
         self.layoutRelay = layoutRelay
+        self.onEvent = onEvent
         self.onSurveyRendered = onSurveyRendered
     }
 
@@ -266,38 +287,32 @@ final class JsMessageHandler: NSObject, WKScriptMessageHandler {
         if let body = message.body as? String, let data = body.data(using: .utf8),
             let obj = try? JSONDecoder().decode(JsMessageData.self, from: data)
         {
-            handle(obj.event, data: data, body: body)
+            handle(obj, data: data, body: body)
         } else {
             let error = FormbricksSDKError(type: .invalidJavascriptMessage)
             Formbricks.logger?.error("\(error.message): \(message.body)")
         }
     }
 
-    /// Acts on one decoded message from the survey. `data` is the raw payload, for events that
-    /// carry more than their name.
-    private func handle(_ event: EventType, data: Data, body: String) {
-        switch event {
-        /// Happens when the user submits an answer.
+    /// `data` is the raw payload, for events that carry more than their name.
+    private func handle(_ message: JsMessageData, data: Data, body: String) {
+        switch message.event {
         case .onResponseCreated:
-            Formbricks.surveyManager?.postResponse(surveyId: surveyId)
-            refreshSegmentsOnce(for: .onResponse)
+            onEvent(.responseCreated(responseId: message.responseId))
 
-        /// Happens when a survey is shown.
         case .onDisplayCreated:
-            Formbricks.surveyManager?.onNewDisplay(surveyId: surveyId)
-            refreshSegmentsOnce(for: .onDisplay)
+            onEvent(.displayCreated)
 
-        /// Happens when the survey is completed and the finished response has been
-        /// accepted by the backend. Only used to refresh interaction-based segments —
-        /// the survey window is still closed by `onClose`.
+        /// The survey is completed and the finished response has been accepted by the backend. The
+        /// survey window is still closed by `onClose`.
         case .onFinished:
-            refreshSegmentsOnce(for: .onFinished)
+            onEvent(.finished(responseId: message.responseId))
 
-        /// Happens when the user closes the survey view with the close button.
+        /// The user closed the survey with the close button.
         case .onClose:
-            Formbricks.surveyManager?.dismissSurveyWebView()
+            onEvent(.closed)
 
-        /// Happens when the survey wants to open an external link in the default browser.
+        /// The survey wants to open an external link in the default browser.
         case .onOpenExternalURL:
             if let message = try? JSONDecoder().decode(OpenExternalUrlMessage.self, from: data),
                 let url = URL(string: message.onOpenExternalURLParams.url)
@@ -305,13 +320,15 @@ final class JsMessageHandler: NSObject, WKScriptMessageHandler {
                 JsMessageHandler.openExternalURL(url)
             }
 
-        /// Happens when the survey library fails to load.
+        /// The renderer failed to load, or threw while rendering.
         case .onSurveyLibraryLoadError:
-            Formbricks.surveyManager?.dismissSurveyWebView()
+            onEvent(.failed(reason: "the survey renderer failed to load or threw"))
 
-        /// renderSurvey returned: appearance changes held back while loading can now be sent.
+        /// renderSurvey returned: appearance changes held back while loading can now be sent, and the
+        /// shell stops its render timer.
         case .onSurveyRendered:
             onSurveyRendered?()
+            onEvent(.rendered)
 
         /// Happens whenever the survey card moves or resizes, and once more with no rect when it
         /// leaves the screen. Only a no-overlay survey acts on it; see `SurveyTouchRegion`.
@@ -325,15 +342,6 @@ final class JsMessageHandler: NSObject, WKScriptMessageHandler {
             }
             layoutRelay?.onCardRectChange?(cardRectMessage.rect)
         }
-    }
-
-    /// Forwards an interaction to the survey manager at most once per source per showing.
-    /// `WKScriptMessageHandler` callbacks arrive on the main thread, so the unsynchronised
-    /// set is safe here.
-    private func refreshSegmentsOnce(for source: InteractionSource) {
-        guard !refreshedSources.contains(source) else { return }
-        refreshedSources.insert(source)
-        Formbricks.surveyManager?.onSurveyInteraction(surveyId: surveyId, source: source)
     }
 }
 

@@ -17,19 +17,12 @@ public enum FormbricksAPIErrorType: Int {
 public final class FormbricksAPIClientError: LocalizedError {
     public let type: FormbricksAPIErrorType
     public let statusCodeInt: Int?
-    let statusCode: HTTPStatusCode?
 
     public var errorDescription: String
 
     init(type: FormbricksAPIErrorType, statusCode: Int? = nil) {
         self.type = type
-        if let statusCode = statusCode {
-            self.statusCodeInt = statusCode
-            self.statusCode = HTTPStatusCode(rawValue: statusCode)
-        } else {
-            self.statusCodeInt = nil
-            self.statusCode = nil
-        }
+        self.statusCodeInt = statusCode
         self.errorDescription = type.description
     }
 }

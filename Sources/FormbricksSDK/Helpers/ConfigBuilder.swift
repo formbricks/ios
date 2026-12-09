@@ -7,8 +7,6 @@ import Foundation
     let userId: String?
     let attributes: [String: AttributeValue]?
     let logLevel: LogLevel
-    /// Optional custom service, injected via Builder
-    let customService: FormbricksServiceProtocol?
     /// True if this config was built using the deprecated `environmentId` parameter.
     let usedDeprecatedEnvironmentId: Bool
     /// How surveys render; nil leaves whatever `Formbricks.setAppearance` already set.
@@ -28,7 +26,6 @@ import Foundation
         self.userId = builder.userId
         self.attributes = builder.attributes
         self.logLevel = builder.logLevel
-        self.customService = builder.customService
         self.usedDeprecatedEnvironmentId = builder.usedDeprecatedEnvironmentId
         self.appearance = builder.appearance
     }
@@ -40,8 +37,6 @@ import Foundation
         var userId: String?
         var attributes: [String: AttributeValue] = [:]
         var logLevel: LogLevel = .error
-        /// Optional custom service, injected via Builder
-        var customService: FormbricksServiceProtocol?
         var usedDeprecatedEnvironmentId: Bool = false
         var appearance: FormbricksAppearance?
 
@@ -110,11 +105,6 @@ import Foundation
         /// Sets the log level for the Builder object.
         @objc public func setLogLevel(_ logLevel: LogLevel) -> Builder {
             self.logLevel = logLevel
-            return self
-        }
-
-        func service(_ svc: FormbricksServiceProtocol) -> FormbricksConfig.Builder {
-            self.customService = svc
             return self
         }
 

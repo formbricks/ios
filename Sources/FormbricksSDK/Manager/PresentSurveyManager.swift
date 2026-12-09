@@ -1,7 +1,19 @@
 import SwiftUI
 
+/// The backdrop behind a survey, from SDK Core's `props.overlay`.
+enum SurveyOverlay: String {
+    case none
+    case light
+    case dark
+
+    /// An unknown or missing value is `none`, the renderer's own default.
+    init(props: [String: Any]) {
+        self = (props["overlay"] as? String).flatMap(SurveyOverlay.init(rawValue:)) ?? .none
+    }
+}
+
 /// Presents a survey webview from the top-most view controller in the key window.
-final class PresentSurveyManager {
+final class PresentSurveyManager: SdkCoreSurveyPresenting {
     init() {
         // This empty initializer prevents external instantiation of the PresentSurveyManager class.
         // The class serves as a namespace for the present method, so instance creation is not needed and should be restricted.
@@ -13,6 +25,10 @@ final class PresentSurveyManager {
     /// Held strongly: a window with no other owner is released and the survey disappears. Only used
     /// for the no-overlay path, where the survey cannot be a presented view controller.
     private var passthroughWindow: PassthroughWindow?
+    /// The modal whose present animation is still running. UIKit drops a dismiss made during it, so
+    /// `dismissView` leaves that one to the presentation's completion (`modalDismissedWhilePresenting`).
+    private weak var modalBeingPresented: UIViewController?
+    private weak var modalDismissedWhilePresenting: UIViewController?
 
     /// Where a survey is shown. Swappable because unit tests run with no window scene, where the
     /// real lookup always comes back empty.
@@ -54,36 +70,42 @@ final class PresentSurveyManager {
     /// presented view controller answers the hit test for the whole screen even when its content
     /// declines the touch. That case gets its own window instead, which can decline a touch and let
     /// UIKit carry on to the host app's window underneath.
-    func present(
-        workspaceResponse: WorkspaceResponse, id: String, overlay: SurveyOverlay = .none,
-        completion: ((Bool) -> Void)? = nil
-    ) {
-        DispatchQueue.main.async { [weak self] in
+    func present(props: [String: Any], onEvent: @escaping (SurveyShowEvent) -> Void) {
+        let show = { [weak self] in
             guard let self = self else { return }
-            if overlay == .none {
-                self.presentPassthrough(
-                    workspaceResponse: workspaceResponse, id: id, completion: completion)
+            let presented: Bool
+            if SurveyOverlay(props: props) == .none {
+                presented = self.presentPassthrough(props: props, onEvent: onEvent)
             } else {
-                self.presentModal(
-                    workspaceResponse: workspaceResponse, id: id, completion: completion)
+                presented = self.presentModal(props: props, onEvent: onEvent)
+            }
+            if !presented {
+                onEvent(.failed(reason: "the survey could not be presented: no window, or an alert is on top"))
             }
         }
+        if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
+    }
+
+    func dismiss() {
+        dismissView()
+    }
+
+    /// The open survey follows: `AppearanceState` tells its WebView, which resolves `system`.
+    func updateAppearance(_ appearance: String) {
+        guard let value = FormbricksAppearance(rawValue: appearance) else { return }
+        AppearanceState.set(value)
     }
 
     /// The no-overlay path: its own window, masked to the card's rect.
-    private func presentPassthrough(
-        workspaceResponse: WorkspaceResponse, id: String, completion: ((Bool) -> Void)?
-    ) {
+    private func presentPassthrough(props: [String: Any], onEvent: @escaping (SurveyShowEvent) -> Void) -> Bool {
         guard let scene = keyWindow()?.windowScene else {
             Formbricks.logger?.error(
                 "Survey present aborted: no window scene available.")
-            completion?(false)
-            return
+            return false
         }
 
-        installPassthroughWindow(
-            PassthroughWindow(windowScene: scene), workspaceResponse: workspaceResponse, id: id)
-        completion?(true)
+        installPassthroughWindow(PassthroughWindow(windowScene: scene), props: props, onEvent: onEvent)
+        return true
     }
 
     /// Puts the survey into `window`, wires the card rect to its touch region and shows it.
@@ -92,14 +114,16 @@ final class PresentSurveyManager {
     /// a frame-based window instead. Returns the relay so a test can play the renderer's part.
     @discardableResult
     func installPassthroughWindow(
-        _ window: PassthroughWindow, workspaceResponse: WorkspaceResponse, id: String
+        _ window: PassthroughWindow, props: [String: Any],
+        onEvent: @escaping (SurveyShowEvent) -> Void = { _ in
+            // No-op by default.
+        }
     ) -> SurveyLayoutRelay {
         let relay = SurveyLayoutRelay()
-        let view = FormbricksView(
-            viewModel: FormbricksViewModel(
-                workspaceResponse: workspaceResponse, surveyId: id,
-                traitSource: keyWindow()),
-            layoutRelay: relay)
+        let viewModel = FormbricksViewModel(props: props, traitSource: keyWindow(), onEvent: onEvent)
+        // No page: the view model has reported the show as failed, and an empty window would block touches.
+        guard viewModel.htmlString != nil else { return relay }
+        let view = FormbricksView(viewModel: viewModel, layoutRelay: relay)
         let hosting = makeSurveyController(view)
         hosting.view.backgroundColor = .clear
 
@@ -129,16 +153,13 @@ final class PresentSurveyManager {
     }
 
     /// The overlay path, unchanged: a modal over the top-most view controller.
-    private func presentModal(
-        workspaceResponse: WorkspaceResponse, id: String, completion: ((Bool) -> Void)?
-    ) {
+    private func presentModal(props: [String: Any], onEvent: @escaping (SurveyShowEvent) -> Void) -> Bool {
         guard let window = keyWindow(),
             let rootVC = window.rootViewController
         else {
             Formbricks.logger?.error(
                 "Survey present aborted: no key window or root view controller available.")
-            completion?(false)
-            return
+            return false
         }
 
         let presenter = self.topMostViewController(from: rootVC)
@@ -150,30 +171,44 @@ final class PresentSurveyManager {
             Formbricks.logger?.warning(
                 "Survey present aborted: top-most VC is a UIAlertController. Dismiss it before triggering the survey."
             )
-            completion?(false)
-            return
+            return false
         }
 
-        let view = FormbricksView(
-            viewModel: FormbricksViewModel(
-                workspaceResponse: workspaceResponse, surveyId: id, traitSource: presenter))
+        let viewModel = FormbricksViewModel(props: props, traitSource: presenter, onEvent: onEvent)
+        // No page: the view model has reported the show as failed. An empty modal would block the app,
+        // and dismissing one mid-transition does nothing.
+        guard viewModel.htmlString != nil else { return true }
+        let view = FormbricksView(viewModel: viewModel)
         let controller = makeSurveyController(view)
         controller.modalPresentationStyle = .overFullScreen
         controller.modalTransitionStyle = .crossDissolve
         controller.view.backgroundColor = .clear
         self.viewController = controller
-        presenter.present(
-            controller, animated: true,
-            completion: {
-                completion?(true)
-            })
+        modalBeingPresented = controller
+        presenter.present(controller, animated: true) { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            self.modalPresentationFinished(controller)
+        }
+        return true
+    }
+
+    /// The modal's present animation finished: a dismiss made during it runs now.
+    func modalPresentationFinished(_ controller: UIViewController) {
+        if modalBeingPresented === controller { modalBeingPresented = nil }
+        guard modalDismissedWhilePresenting === controller else { return }
+        modalDismissedWhilePresenting = nil
+        controller.dismiss(animated: true)
     }
 
     /// Dismiss the webview, whichever way it was shown.
     func dismissView() {
         let tearDown = { [weak self] in
             guard let self = self else { return }
-            self.viewController?.dismiss(animated: true)
+            if let modal = self.viewController, modal === self.modalBeingPresented {
+                self.modalDismissedWhilePresenting = modal
+            } else {
+                self.viewController?.dismiss(animated: true)
+            }
             // Drop the window as well, or a no-overlay survey leaves an invisible one over the app.
             // Clearing `rootViewController` first releases the hosting controller and the WebView.
             self.passthroughWindow?.isHidden = true
