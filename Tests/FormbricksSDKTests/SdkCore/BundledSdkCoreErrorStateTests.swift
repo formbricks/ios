@@ -59,8 +59,13 @@ final class BundledSdkCoreErrorStateTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// SDK Core asks for the Targeting list first and falls back to `/environment` on a 404, so a failing
+    /// server only ever sees the `/targeting` request.
     private var workspaceRequests: Int {
-        StubURLProtocol.requests.filter { $0.url?.path.hasSuffix("/environment") == true }.count
+        StubURLProtocol.requests.filter {
+            guard let path = $0.url?.path else { return false }
+            return path.hasSuffix("/targeting") || path.hasSuffix("/environment")
+        }.count
     }
 
     private func makeShell() throws -> SdkCoreShell {

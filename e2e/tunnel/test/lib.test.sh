@@ -49,6 +49,12 @@ assert_eq "ignores the api.trycloudflare.com request URL in an error line" \
 
 assert_fails "finds nothing before the banner is printed" parse_tunnel_url <<<'2026-11-15T10:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...'
 
+# --- tunnel_retry_delay ---------------------------------------------------------------------------
+
+assert_eq "waits 15 s after the first failed try" "$(tunnel_retry_delay 1)" "15"
+assert_eq "waits longer after each failed try" "$(tunnel_retry_delay 2) $(tunnel_retry_delay 3)" "30 60"
+assert_fails "gives up after the fourth try" tunnel_retry_delay 4
+
 # --- is_https_origin ------------------------------------------------------------------------------
 
 if is_https_origin "https://brave-lion-eight-sample.trycloudflare.com"; then pass; else fail "a quick tunnel URL is an https origin"; fi
