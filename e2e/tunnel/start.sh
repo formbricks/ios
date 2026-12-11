@@ -14,21 +14,33 @@ log_file="${E2E_TUNNEL_STATE_DIR}/cloudflared.log"
 mkdir -p "${E2E_TUNNEL_STATE_DIR}"
 
 log "Opening a quick tunnel to ${origin} ($("${CLOUDFLARED:-cloudflared}" --version))"
-# A quick tunnel is refused when a cloudflared config file exists; none does on a runner.
-nohup "${CLOUDFLARED:-cloudflared}" tunnel --no-autoupdate --url "${origin}" >"${log_file}" 2>&1 &
-echo $! >"${E2E_TUNNEL_STATE_DIR}/cloudflared.pid"
-
 deadline=$((SECONDS + timeout))
-until url="$(parse_tunnel_url <"${log_file}")"; do
-  if ! kill -0 "$(cat "${E2E_TUNNEL_STATE_DIR}/cloudflared.pid")" 2>/dev/null; then
-    cat "${log_file}" >&2
-    die "cloudflared exited before it printed a tunnel URL"
-  fi
-  if ((SECONDS >= deadline)); then
-    cat "${log_file}" >&2
-    die "cloudflared printed no tunnel URL within ${timeout}s"
-  fi
-  sleep 1
+tries=0
+while :; do
+  tries=$((tries + 1))
+  # A quick tunnel is refused when a cloudflared config file exists; none does on a runner.
+  nohup "${CLOUDFLARED:-cloudflared}" tunnel --no-autoupdate --url "${origin}" >"${log_file}" 2>&1 &
+  echo $! >"${E2E_TUNNEL_STATE_DIR}/cloudflared.pid"
+
+  until url="$(parse_tunnel_url <"${log_file}")"; do
+    if ! kill -0 "$(cat "${E2E_TUNNEL_STATE_DIR}/cloudflared.pid")" 2>/dev/null; then
+      break
+    fi
+    if ((SECONDS >= deadline)); then
+      cat "${log_file}" >&2
+      die "cloudflared printed no tunnel URL within ${timeout}s"
+    fi
+    sleep 1
+  done
+  [[ -n "${url:-}" ]] && break
+
+  # cloudflared quit without a URL, most often a 429 from trycloudflare.com. Try again, and say so.
+  cat "${log_file}" >&2
+  delay="$(tunnel_retry_delay "${tries}")" ||
+    die "cloudflared exited before it printed a tunnel URL, ${tries} times"
+  log "cloudflared exited before it printed a tunnel URL (try ${tries}); trying again in ${delay}s"
+  sleep "${delay}"
+  deadline=$((SECONDS + timeout))
 done
 is_https_origin "${url}" || die "cloudflared printed an unexpected URL: ${url}"
 

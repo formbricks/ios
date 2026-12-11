@@ -23,6 +23,17 @@ parse_tunnel_url() {
   printf '%s\n' "${url}"
 }
 
+# tunnel_retry_delay <failed-tries>: seconds to wait before the next quick tunnel request, or
+# nothing once the tries are used up. trycloudflare.com answers 429 to runner IPs it has seen a lot.
+tunnel_retry_delay() {
+  case "$1" in
+    1) echo 15 ;;
+    2) echo 30 ;;
+    3) echo 60 ;;
+    *) return 1 ;;
+  esac
+}
+
 # is_https_origin <url>: true for a bare https origin (host and optional port, no path). The value
 # crosses jobs in an artifact, so it is checked before an app or a shell uses it.
 is_https_origin() {
