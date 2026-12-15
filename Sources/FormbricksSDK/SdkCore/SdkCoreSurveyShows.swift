@@ -99,8 +99,9 @@ final class SdkCoreSurveyShows {
         }
     }
 
-    /// A display, a response or a finish. `survey.finished` may come just after the close, and SDK Core
-    /// still counts it for a show that just ended; the others only count while the show is open.
+    /// A display, a response or a finish. Each may come just after the close, when its save returns
+    /// late, so it is sent even for a show that has ended: SDK Core still counts it for a show that just
+    /// closed. An event from before a `reset` is dropped in `handle`.
     private func forward(_ event: SurveyShowEvent, showId: String) {
         let type: String
         var responseId: String?
@@ -110,7 +111,6 @@ final class SdkCoreSurveyShows {
         case .finished(let id): (type, responseId) = ("survey.finished", id)
         case .rendered, .closed, .failed: return
         }
-        guard openShowId == showId || type == "survey.finished" else { return }
         var message: [String: Any] = ["type": type, "id": showId]
         if let responseId { message["responseId"] = responseId }
         send(message)

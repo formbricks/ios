@@ -416,6 +416,45 @@ final class SdkCoreShellTests: XCTestCase {
         XCTAssertTrue(ends(of: "show-2").isEmpty)
     }
 
+    /// A save can return after the respondent closed the survey. SDK Core still counts it for that show.
+    func testADisplayOrResponseAfterTheCloseStillReachesSdkCore() {
+        let shell = startShell()
+        puppetSends([show1], through: shell)
+        waitUntil("presented") { self.presenter.presentedProps.count == 1 }
+        presenter.send(.closed)
+        waitUntil("closed") { !self.ends(of: "show-1").isEmpty }
+
+        presenter.send(.displayCreated)
+        presenter.send(.responseCreated(responseId: "response-1"))
+        _ = callAndWait(shell, "track", args: ["code": "settle"])
+
+        XCTAssertEqual(sentToCore(ofType: "survey.displayCreated").map { $0["id"] as? String }, ["show-1"])
+        let responses = sentToCore(ofType: "survey.responseCreated")
+        XCTAssertEqual(responses.map { $0["id"] as? String }, ["show-1"])
+        XCTAssertEqual(responses.first?["responseId"] as? String, "response-1")
+    }
+
+    /// An event from a show of an engine that has gone never reaches the next one.
+    func testAnEventFromBeforeAResetIsDropped() {
+        let shell = startShell()
+        puppetSends([show1], through: shell)
+        waitUntil("presented") { self.presenter.presentedProps.count == 1 }
+        let cleanedUp = expectation(description: "cleaned up")
+        shell.cleanup(waitForOperations: false) { cleanedUp.fulfill() }
+        wait(for: [cleanedUp], timeout: eventTimeout)
+        shell.start(appUrl: Self.appUrl, logLevel: .debug)
+        XCTAssertEqual(callAndWait(shell, "track", args: ["code": "ready"]), .ok)
+
+        presenter.send(.displayCreated)
+        presenter.send(.responseCreated(responseId: "response-1"))
+        presenter.send(.finished(responseId: "response-1"))
+        XCTAssertEqual(callAndWait(shell, "track", args: ["code": "settle"]), .ok)
+
+        for type in ["survey.displayCreated", "survey.responseCreated", "survey.finished"] {
+            XCTAssertTrue(sentToCore(ofType: type).isEmpty, type)
+        }
+    }
+
     func testARendererThatFailsEndsTheShowAsFailed() {
         presenter.failsEveryShow = true
         let shell = startShell()
