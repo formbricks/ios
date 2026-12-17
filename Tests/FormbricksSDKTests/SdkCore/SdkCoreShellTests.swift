@@ -23,11 +23,12 @@ final class SdkCoreShellTests: XCTestCase {
 
     private func startShell(
         _ code: String = puppetCore, logLevel: LogLevel = .debug, readyTimeout: TimeInterval = 10,
-        surveyRenderTimeout: TimeInterval = 15
+        surveyRenderTimeout: TimeInterval = 15, preferredLanguages: [String] = []
     ) -> SdkCoreShell {
         let shell = SdkCoreShell.forTesting(
             source: RecordingSdkCore.source(code), storage: storage, presenter: presenter, logs: logs,
-            readyTimeout: readyTimeout, surveyRenderTimeout: surveyRenderTimeout)
+            readyTimeout: readyTimeout, surveyRenderTimeout: surveyRenderTimeout,
+            preferredLanguages: preferredLanguages)
         shell.start(appUrl: Self.appUrl, logLevel: logLevel)
         self.shell = shell
         return shell
@@ -75,6 +76,41 @@ final class SdkCoreShellTests: XCTestCase {
         let message = SdkCoreStartMessage.make(saved: nil, oldSdkData: ["userId": "u-1"], logLevel: .info)
         XCTAssertEqual(message["oldSdkData"] as? NSDictionary, ["userId": "u-1"])
         XCTAssertTrue(message["saved"] is NSNull)
+    }
+
+    /// The device's languages go out as `start.preferredLanguages`, in order, as iOS gives them.
+    func testPreferredLanguagesGoOutAtStart() throws {
+        _ = startShell(preferredLanguages: ["fr-CH", "de-CH", "en"])
+        waitUntil("start was sent") { !self.sentToCore(ofType: "start").isEmpty }
+        let start = try XCTUnwrap(sentToCore(ofType: "start").first)
+        XCTAssertEqual(start["preferredLanguages"] as? [String], ["fr-CH", "de-CH", "en"])
+    }
+
+    /// Repeats are dropped without case (the first one's text stays), and so are empty strings and `und`.
+    func testPreferredLanguagesDropRepeatsEmptyAndUndTags() {
+        let message = SdkCoreStartMessage.make(
+            saved: nil, oldSdkData: nil, logLevel: .info,
+            preferredLanguages: ["de-CH", "", "und", "en-US", "DE-ch", "UND", "pt-BR", "en-us"])
+        XCTAssertEqual(message["preferredLanguages"] as? [String], ["de-CH", "en-US", "pt-BR"])
+    }
+
+    /// No languages means no key, never an empty list or a made-up default.
+    func testNoPreferredLanguagesLeavesTheKeyOut() {
+        for languages in [[], [""], ["", "und"]] {
+            let message = SdkCoreStartMessage.make(
+                saved: nil, oldSdkData: nil, logLevel: .info, preferredLanguages: languages)
+            XCTAssertNil(message["preferredLanguages"], "\(languages)")
+        }
+        XCTAssertNil(SdkCoreStartMessage.make(saved: nil, oldSdkData: nil, logLevel: .info)["preferredLanguages"])
+    }
+
+    /// The shell's default reads the device's list.
+    func testTheShellDefaultReadsTheDeviceLanguages() {
+        let dependencies = SdkCoreShell.Dependencies(
+            loader: FixedSdkCoreLoader(nil), storage: InMemorySdkCoreStorage(),
+            transport: URLSessionSdkCoreTransport(configuration: StubURLProtocol.configuration()),
+            presenter: FakeSurveyPresenter(), log: logs.record, onWorkspaceRefreshed: {})
+        XCTAssertEqual(dependencies.preferredLanguages(), Locale.preferredLanguages)
     }
 
     /// After `ready`, one `info` line names the copy and the protocol.

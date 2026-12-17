@@ -15,8 +15,8 @@ final class SdkCoreConformanceTests: XCTestCase {
     private static let otherOrigin = "https://other.conformance.test"
     private static let resultPrefix = "[formbricks-conformance] "
     private static let checks = [
-        "baseline.timers", "baseline.globals", "http.roundTrip", "http.status", "http.otherOrigin",
-        "messages.unknown", "survey.oneEnd", "survey.busy", "storage.order", "storage.saved",
+        "baseline.timers", "baseline.globals", "start.preferredLanguages", "http.roundTrip", "http.status",
+        "http.otherOrigin", "messages.unknown", "survey.oneEnd", "survey.busy", "storage.order", "storage.saved",
         "storage.removed", "queue.order", "protocol.mismatch", "queue.notSetup",
     ]
     /// The fake's own runs report in about 6 s against a correct shell; this is generous for CI.

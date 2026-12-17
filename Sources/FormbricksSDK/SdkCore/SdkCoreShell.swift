@@ -22,6 +22,8 @@ final class SdkCoreShell {
         var onWorkspaceRefreshed: () -> Void
         /// `start.oldSdkData`: `OldSdkMigration.handOver`.
         var oldSdkData: () -> [String: Any]? = { nil }
+        /// `start.preferredLanguages`.
+        var preferredLanguages: () -> [String] = { Locale.preferredLanguages }
         /// On `logout` and `cleanup`: `OldSdkMigration.clearOldUserKeys`.
         var clearOldSdkUser: () -> Void = {
             // No-op by default.
@@ -238,7 +240,8 @@ final class SdkCoreShell {
 
         sendToCore(
             SdkCoreStartMessage.make(
-                saved: dependencies.storage.read(), oldSdkData: dependencies.oldSdkData(), logLevel: logLevel))
+                saved: dependencies.storage.read(), oldSdkData: dependencies.oldSdkData(), logLevel: logLevel,
+                preferredLanguages: dependencies.preferredLanguages()))
     }
 
     /// Before `ready`. The bundled copy starts on the next turn of the queue, so nothing of the failed
