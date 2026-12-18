@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared functions for the tunnel hand-off between the Linux server job and a macOS journey job.
-# Source it; do not run it. Dependencies: bash, jq, curl, unzip, gh (all on GitHub's runners).
+# Source it; do not run it. Dependencies: bash, jq, curl, dig, unzip, gh (all on GitHub's runners).
 #
 # GitHub's macOS runners cannot run Docker, so the server stays on Linux and a Cloudflare quick
 # tunnel gives it an https:// URL. A job's outputs only publish when the job ends, but the Linux job
@@ -38,6 +38,17 @@ tunnel_retry_delay() {
 # crosses jobs in an artifact, so it is checked before an app or a shell uses it.
 is_https_origin() {
   [[ "$1" =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$ ]]
+}
+
+# origin_host <https-origin>: prints the host of a bare https origin, without its port.
+origin_host() {
+  local host="${1#https://}"
+  printf '%s\n' "${host%%:*}"
+}
+
+# first_ipv4 < `dig +short` output: prints the first IPv4 address. dig lists any CNAME before it.
+first_ipv4() {
+  grep -m 1 -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 }
 
 # kv_get <key> <file>: prints the value of a KEY=value line. Never sources or evaluates the file.

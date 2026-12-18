@@ -64,6 +64,20 @@ assert_fails "a path is not an origin" is_https_origin "https://x.trycloudflare.
 assert_fails "a trailing newline or command is not accepted" is_https_origin $'https://x.trycloudflare.com\nrm -rf /'
 assert_fails "an empty value is not accepted" is_https_origin ""
 
+# --- origin_host ----------------------------------------------------------------------------------
+
+assert_eq "takes the host out of a quick tunnel URL" \
+  "$(origin_host "https://brave-lion-eight-sample.trycloudflare.com")" "brave-lion-eight-sample.trycloudflare.com"
+assert_eq "drops the port" "$(origin_host "https://qa.example.com:8443")" "qa.example.com"
+
+# --- first_ipv4 -----------------------------------------------------------------------------------
+
+assert_eq "reads the address out of dig's short answer" "$(first_ipv4 <<<'104.16.230.132')" "104.16.230.132"
+assert_eq "skips a CNAME and takes the first address" \
+  "$(first_ipv4 <<<$'edge.example.net.\n104.16.231.132\n104.16.230.132')" "104.16.231.132"
+assert_fails "finds nothing while the name is not published (empty answer)" first_ipv4 <<<''
+assert_fails "an IPv6 address is not an IPv4 one" first_ipv4 <<<'2606:4700::6810:e684'
+
 # --- kv_get ---------------------------------------------------------------------------------------
 
 kv_file="$(mktemp)"
