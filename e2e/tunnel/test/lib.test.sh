@@ -78,6 +78,17 @@ assert_eq "skips a CNAME and takes the first address" \
 assert_fails "finds nothing while the name is not published (empty answer)" first_ipv4 <<<''
 assert_fails "an IPv6 address is not an IPv4 one" first_ipv4 <<<'2606:4700::6810:e684'
 
+# --- nameserver_names -----------------------------------------------------------------------------
+
+assert_eq "reads the nameservers and drops the trailing dot" \
+  "$(nameserver_names <<<$'kevin.ns.cloudflare.com.\nmarjory.ns.cloudflare.com.')" \
+  $'kevin.ns.cloudflare.com\nmarjory.ns.cloudflare.com'
+assert_eq "drops dig's error lines, which it prints on stdout" \
+  "$(nameserver_names <<<$';; communications error to 127.0.0.53#53: timed out\nkevin.ns.cloudflare.com.')" \
+  "kevin.ns.cloudflare.com"
+assert_fails "finds nothing when the lookup timed out" \
+  nameserver_names <<<';; connection timed out; no servers could be reached'
+
 # --- kv_get ---------------------------------------------------------------------------------------
 
 kv_file="$(mktemp)"

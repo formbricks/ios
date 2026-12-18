@@ -51,6 +51,12 @@ first_ipv4() {
   grep -m 1 -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 }
 
+# nameserver_names < `dig +short NS` output: prints each nameserver without its trailing dot. dig
+# prints errors such as ";; connection timed out" on stdout too; those lines are dropped.
+nameserver_names() {
+  grep -E '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\.$' | sed 's/\.$//'
+}
+
 # kv_get <key> <file>: prints the value of a KEY=value line. Never sources or evaluates the file.
 kv_get() {
   local line

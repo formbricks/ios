@@ -53,23 +53,38 @@ is_https_origin "${url}" || die "cloudflared printed an unexpected URL: ${url}"
 # timed out once publication slowed (December 2026). Ask Cloudflare's authoritative nameservers
 # instead, which never cache, and reach the server through the tunnel by IP. No resolver sees the
 # name before it exists, so the macOS job's first lookup of it succeeds.
+command -v dig >/dev/null || die "dig is not installed (bind9-dnsutils)"
+[[ "${url}" != *:[0-9]* ]] || die "expected a quick tunnel URL without a port: ${url}"
 host="$(origin_host "${url}")"
-mapfile -t nameservers < <(dig +short NS trycloudflare.com | sed 's/\.$//')
+nameservers=()
+while IFS= read -r ns; do nameservers+=("${ns}"); done < <(
+  dig -4 +short NS trycloudflare.com | nameserver_names || true
+)
 ((${#nameservers[@]} > 0)) || die "could not look up the trycloudflare.com nameservers"
 log "Waiting for ${url}/health (asking ${nameservers[*]} for ${host})"
 deadline=$((SECONDS + reach_timeout))
 next_report=$((SECONDS + 30))
-state="not in DNS yet"
 while :; do
   ip=""
+  answered=0
   for ns in "${nameservers[@]}"; do
-    ip="$(dig +short +norecurse +time=3 +tries=1 A "${host}" "@${ns}" | first_ipv4)" && break
+    # dig exits 0 on an empty answer (not published yet) and non-zero when the server did not answer.
+    if answer="$(dig -4 +short +norecurse +time=3 +tries=1 A "${host}" "@${ns}")"; then
+      answered=1
+      ip="$(first_ipv4 <<<"${answer}")" && break
+    fi
   done
   if [[ -n "${ip}" ]]; then
     code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
-      --resolve "${host}:443:${ip}" "${url}/health" 2>/dev/null)" || true
+      --resolve "${host}:443:${ip}" "${url}/health" 2>"${E2E_TUNNEL_STATE_DIR}/probe.err")" || true
     [[ "${code}" == 2?? ]] && break
-    state="in DNS as ${ip}, /health answered ${code:-nothing}"
+    state="in DNS as ${ip}, /health answered HTTP ${code}"
+    [[ -s "${E2E_TUNNEL_STATE_DIR}/probe.err" ]] &&
+      state+=" ($(tr '\n' ' ' <"${E2E_TUNNEL_STATE_DIR}/probe.err" | sed 's/ *$//'))"
+  elif ((answered)); then
+    state="not in DNS yet"
+  else
+    state="no answer from ${nameservers[*]}"
   fi
   if ((SECONDS >= deadline)); then
     tail -n 50 "${log_file}" >&2
