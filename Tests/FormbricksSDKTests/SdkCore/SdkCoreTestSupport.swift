@@ -344,6 +344,7 @@ extension SdkCoreShell {
         readyTimeout: TimeInterval = 10,
         surveyRenderTimeout: TimeInterval = 15,
         migration: OldSdkMigration? = nil,
+        preferredLanguages: [String] = [],
         onWorkspaceRefreshed: @escaping () -> Void = {}
     ) -> SdkCoreShell {
         var dependencies = SdkCoreShell.Dependencies(
@@ -356,6 +357,8 @@ extension SdkCoreShell {
         dependencies.readyTimeout = readyTimeout
         dependencies.surveyRenderTimeout = surveyRenderTimeout
         dependencies.observeToCore = logs.recordToCore
+        // Empty by default, so the start message does not depend on the simulator's languages.
+        dependencies.preferredLanguages = { preferredLanguages }
         if let migration {
             dependencies.oldSdkData = migration.handOver
             dependencies.clearOldSdkUser = migration.clearOldUserKeys
