@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared functions for the tunnel hand-off between the Linux server job and a macOS journey job.
-# Source it; do not run it. Dependencies: bash, jq, curl, dig, unzip, gh (all on GitHub's runners).
+# Source it; do not run it. Dependencies: bash, jq, curl, unzip, gh (all on GitHub's runners).
 #
 # GitHub's macOS runners cannot run Docker, so the server stays on Linux and a Cloudflare quick
 # tunnel gives it an https:// URL. A job's outputs only publish when the job ends, but the Linux job
@@ -46,15 +46,17 @@ origin_host() {
   printf '%s\n' "${host%%:*}"
 }
 
-# first_ipv4 < `dig +short` output: prints the first IPv4 address. dig lists any CNAME before it.
-first_ipv4() {
-  grep -m 1 -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+# dns_json_ipv4 < DNS-over-HTTPS JSON answer: prints the first IPv4 address, or fails when the name
+# has none (NXDOMAIN, or not published yet). CNAME records come before the address and are skipped.
+dns_json_ipv4() {
+  jq -er '[.Answer[]? | select(.type == 1) | .data][0] // empty'
 }
 
-# nameserver_names < `dig +short NS` output: prints each nameserver without its trailing dot. dig
-# prints errors such as ";; connection timed out" on stdout too; those lines are dropped.
-nameserver_names() {
-  grep -E '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\.$' | sed 's/\.$//'
+# doh_ipv4 <host>: resolves <host> through Cloudflare's DNS-over-HTTPS resolver; prints the first IPv4
+# address, or fails. HTTPS is used because GitHub's runners block DNS to outside servers.
+doh_ipv4() {
+  curl -fsS --max-time 10 -H 'accept: application/dns-json' \
+    "https://cloudflare-dns.com/dns-query?name=${1}&type=A" | dns_json_ipv4
 }
 
 # kv_get <key> <file>: prints the value of a KEY=value line. Never sources or evaluates the file.

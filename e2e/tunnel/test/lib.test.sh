@@ -70,24 +70,19 @@ assert_eq "takes the host out of a quick tunnel URL" \
   "$(origin_host "https://brave-lion-eight-sample.trycloudflare.com")" "brave-lion-eight-sample.trycloudflare.com"
 assert_eq "drops the port" "$(origin_host "https://qa.example.com:8443")" "qa.example.com"
 
-# --- first_ipv4 -----------------------------------------------------------------------------------
+# --- dns_json_ipv4 --------------------------------------------------------------------------------
 
-assert_eq "reads the address out of dig's short answer" "$(first_ipv4 <<<'104.16.230.132')" "104.16.230.132"
-assert_eq "skips a CNAME and takes the first address" \
-  "$(first_ipv4 <<<$'edge.example.net.\n104.16.231.132\n104.16.230.132')" "104.16.231.132"
-assert_fails "finds nothing while the name is not published (empty answer)" first_ipv4 <<<''
-assert_fails "an IPv6 address is not an IPv4 one" first_ipv4 <<<'2606:4700::6810:e684'
-
-# --- nameserver_names -----------------------------------------------------------------------------
-
-assert_eq "reads the nameservers and drops the trailing dot" \
-  "$(nameserver_names <<<$'kevin.ns.cloudflare.com.\nmarjory.ns.cloudflare.com.')" \
-  $'kevin.ns.cloudflare.com\nmarjory.ns.cloudflare.com'
-assert_eq "drops dig's error lines, which it prints on stdout" \
-  "$(nameserver_names <<<$';; communications error to 127.0.0.53#53: timed out\nkevin.ns.cloudflare.com.')" \
-  "kevin.ns.cloudflare.com"
-assert_fails "finds nothing when the lookup timed out" \
-  nameserver_names <<<';; connection timed out; no servers could be reached'
+assert_eq "reads the address out of a DNS-over-HTTPS answer" \
+  "$(dns_json_ipv4 <<<'{"Status":0,"Answer":[{"type":1,"data":"104.16.230.132"},{"type":1,"data":"104.16.231.132"}]}')" \
+  "104.16.230.132"
+assert_eq "skips a CNAME before the address" \
+  "$(dns_json_ipv4 <<<'{"Status":0,"Answer":[{"type":5,"data":"edge.example.net."},{"type":1,"data":"104.16.231.132"}]}')" \
+  "104.16.231.132"
+assert_fails "finds nothing while the name is not published (NXDOMAIN)" \
+  dns_json_ipv4 <<<'{"Status":3,"Authority":[{"type":6,"data":"kevin.ns.cloudflare.com. dns.cloudflare.com. 1 10000 2400 604800 60"}]}'
+assert_fails "an IPv6-only answer has no IPv4 address" \
+  dns_json_ipv4 <<<'{"Status":0,"Answer":[{"type":28,"data":"2606:4700::6810:e684"}]}'
+assert_fails "fails on a body that is not JSON" dns_json_ipv4 <<<'<html>502</html>'
 
 # --- kv_get ---------------------------------------------------------------------------------------
 
