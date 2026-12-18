@@ -61,9 +61,11 @@ doh_ipv4() {
   local body status
   body="$(curl -fsS --max-time 10 -H 'accept: application/dns-json' \
     "${2:-https://cloudflare-dns.com/dns-query}?name=${1}&type=A")" || return 2
-  # Exactly one JSON object with a numeric Status; anything else (empty, several values) is "none".
+  # Exactly one JSON object with a whole-number Status; anything else (empty, several values, not an
+  # object, no numeric Status, invalid JSON) is "none".
   status="$(jq -rs 'if length == 1 and (.[0] | type) == "object" and (.[0].Status | type) == "number"
-    then .[0].Status else "none" end' <<<"${body}" 2>/dev/null)" || status="none"
+    and (.[0].Status | . == floor) then .[0].Status | floor else "none" end' <<<"${body}" 2>/dev/null)" ||
+    status="none"
   case "${status}" in
     0 | 3) dns_json_ipv4 <<<"${body}" || return 1 ;;
     none) { echo "the answer is not a DNS-over-HTTPS response" >&2; return 2; } ;;

@@ -124,17 +124,25 @@ CURL_BODY='{"Status":0,"Answer":[{"type":5,"data":"edge.example.net."}]}'
 assert_eq "returns 1 for an answer without an A record" "$(doh_rc zz.trycloudflare.com)" "1"
 CURL_BODY='<html>bad gateway</html>'
 assert_eq "returns 2 for a body that is not a DNS answer" "$(doh_rc zz.trycloudflare.com)" "2"
+assert_eq "names invalid JSON as not a DNS answer" "$(doh_ipv4 zz.trycloudflare.com 2>&1 >/dev/null)" \
+  "the answer is not a DNS-over-HTTPS response"
 CURL_BODY='{"Status":2}'
 assert_eq "returns 2 for SERVFAIL, which is not 'not published'" "$(doh_rc zz.trycloudflare.com)" "2"
 assert_eq "says why it returned 2" "$(doh_ipv4 zz.trycloudflare.com 2>&1 >/dev/null)" "DNS status 2"
+assert_eq "returns 2 even when the reason can't be written" \
+  "$( (rc=0; doh_ipv4 zz.trycloudflare.com >/dev/null 2>&- || rc=$?; echo "${rc}") 2>/dev/null)" "2"
 CURL_BODY=''
 assert_eq "returns 2 for an empty body" "$(doh_rc zz.trycloudflare.com)" "2"
 assert_eq "names an empty body as not a DNS answer" "$(doh_ipv4 zz.trycloudflare.com 2>&1 >/dev/null)" \
   "the answer is not a DNS-over-HTTPS response"
 CURL_BODY='0'
 assert_eq "returns 2 for a JSON body that is not an object" "$(doh_rc zz.trycloudflare.com)" "2"
-CURL_BODY='{"Status":null}'
+CURL_BODY='{}'
 assert_eq "returns 2 for a missing status" "$(doh_rc zz.trycloudflare.com)" "2"
+CURL_BODY='{"Status":"0"}'
+assert_eq "returns 2 for a status that is a string, not NOERROR" "$(doh_rc zz.trycloudflare.com)" "2"
+CURL_BODY='{"Status":3.0}'
+assert_eq "reads 3.0 as NXDOMAIN" "$(doh_rc zz.trycloudflare.com)" "1"
 CURL_BODY=$'{"Status":0}\n{"Status":2}'
 assert_eq "returns 2 for more than one JSON value" "$(doh_rc zz.trycloudflare.com)" "2"
 assert_eq "returns 2 when the resolver does not answer" "$(CURL_FAIL=1 doh_rc api.trycloudflare.com)" "2"
