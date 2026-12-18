@@ -58,10 +58,14 @@ is_https_origin "${url}" || die "cloudflared printed an unexpected URL: ${url}"
 # --resolve below pins port 443; parse_tunnel_url never yields a port, so this only guards reuse.
 [[ "${url}" != *:[0-9]* ]] || die "expected a quick tunnel URL without a port: ${url}"
 host="$(origin_host "${url}")"
+# Ask the runner's resolver first, then a public one in case it gives no answer.
 nameservers=()
-while IFS= read -r ns; do nameservers+=("${ns}"); done < <(
-  dig -4 +short NS trycloudflare.com | nameserver_names || true
-)
+for resolver in "" "@1.1.1.1"; do
+  ns_answer="$(dig -4 +short +time=3 +tries=2 NS trycloudflare.com ${resolver:+"${resolver}"} 2>&1)" || true
+  while IFS= read -r ns; do nameservers+=("${ns}"); done < <(nameserver_names <<<"${ns_answer}" || true)
+  ((${#nameservers[@]} > 0)) && break
+  log "No nameservers for trycloudflare.com from ${resolver:-the system resolver}: ${ns_answer:-empty answer}"
+done
 ((${#nameservers[@]} > 0)) || die "could not look up the trycloudflare.com nameservers"
 log "Waiting for ${url}/health (asking ${nameservers[*]} for ${host})"
 deadline=$((SECONDS + reach_timeout))
