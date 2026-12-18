@@ -40,6 +40,53 @@ is_https_origin() {
   [[ "$1" =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$ ]]
 }
 
+# origin_host <https-origin>: prints the host of a bare https origin, without its port.
+origin_host() {
+  local host="${1#https://}"
+  printf '%s\n' "${host%%:*}"
+}
+
+# dns_json_ipv4 < DNS-over-HTTPS JSON answer: prints the first IPv4 address, or fails when the name
+# has none (NXDOMAIN, or not published yet). CNAME records come before the address and are skipped.
+dns_json_ipv4() {
+  jq -er '[.Answer[]? | select(.type == 1) | .data][0] // empty'
+}
+
+# doh_ipv4 <host> [<resolver URL>]: resolves <host> over DNS-over-HTTPS (default: Cloudflare's
+# resolver) and prints the first IPv4 address. Returns 1 when the name has none (NOERROR without an
+# A record, or NXDOMAIN: not published yet) and 2 when the resolver gave no usable answer: no
+# response, a body that is not a DNS answer, or another status such as SERVFAIL. The reason for a 2
+# is on stderr. HTTPS because GitHub's runners block outside DNS.
+doh_ipv4() {
+  local body status
+  body="$(curl -fsS --max-time 10 -H 'accept: application/dns-json' \
+    "${2:-https://cloudflare-dns.com/dns-query}?name=${1}&type=A")" || return 2
+  # Exactly one JSON object with a whole-number Status; anything else (empty, several values, not an
+  # object, no numeric Status, invalid JSON) is "none".
+  status="$(jq -rs 'if length == 1 and (.[0] | type) == "object" and (.[0].Status | type) == "number"
+    and (.[0].Status | . == floor) then .[0].Status | floor else "none" end' <<<"${body}" 2>/dev/null)" ||
+    status="none"
+  case "${status}" in
+    0 | 3) dns_json_ipv4 <<<"${body}" || return 1 ;;
+    none) { echo "the answer is not a DNS-over-HTTPS response" >&2; return 2; } ;;
+    *) { echo "DNS status ${status}" >&2; return 2; } ;;
+  esac
+}
+
+# is_ipv4 <value>: succeeds when <value> is a dotted-quad IPv4 address with every octet 0-255 and no
+# leading zeros (many tools read 010 as octal).
+is_ipv4() {
+  local octet
+  [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+  for octet in ${1//./ }; do
+    [[ "${octet}" != 0[0-9]* ]] && ((octet <= 255)) || return 1
+  done
+}
+
+# one_line <file>: prints <file> as one line (newlines to spaces, no trailing space), so curl's error
+# text and resolver answers can't start a new log line or a workflow command.
+one_line() { tr '\n\r' '  ' <"$1" | sed 's/ *$//'; }
+
 # kv_get <key> <file>: prints the value of a KEY=value line. Never sources or evaluates the file.
 kv_get() {
   local line
