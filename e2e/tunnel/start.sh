@@ -15,6 +15,8 @@ timeout="${E2E_TUNNEL_TIMEOUT_SECONDS:-180}"
 reach_timeout="${E2E_TUNNEL_REACH_TIMEOUT_SECONDS:-600}"
 log_file="${E2E_TUNNEL_STATE_DIR}/cloudflared.log"
 mkdir -p "${E2E_TUNNEL_STATE_DIR}"
+# Checked before the tunnel opens: trycloudflare.com rate-limits tunnel requests.
+command -v dig >/dev/null || die "dig is not installed (bind9-dnsutils)"
 
 log "Opening a quick tunnel to ${origin} ($("${CLOUDFLARED:-cloudflared}" --version))"
 deadline=$((SECONDS + timeout))
@@ -53,7 +55,7 @@ is_https_origin "${url}" || die "cloudflared printed an unexpected URL: ${url}"
 # timed out once publication slowed (December 2026). Ask Cloudflare's authoritative nameservers
 # instead, which never cache, and reach the server through the tunnel by IP. No resolver sees the
 # name before it exists, so the macOS job's first lookup of it succeeds.
-command -v dig >/dev/null || die "dig is not installed (bind9-dnsutils)"
+# --resolve below pins port 443; parse_tunnel_url never yields a port, so this only guards reuse.
 [[ "${url}" != *:[0-9]* ]] || die "expected a quick tunnel URL without a port: ${url}"
 host="$(origin_host "${url}")"
 nameservers=()
@@ -78,7 +80,11 @@ while :; do
     code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
       --resolve "${host}:443:${ip}" "${url}/health" 2>"${E2E_TUNNEL_STATE_DIR}/probe.err")" || true
     [[ "${code}" == 2?? ]] && break
-    state="in DNS as ${ip}, /health answered HTTP ${code}"
+    if [[ "${code}" =~ ^[1-9][0-9]{2}$ ]]; then
+      state="in DNS as ${ip}, /health answered HTTP ${code}"
+    else
+      state="in DNS as ${ip}, no HTTP response from /health"
+    fi
     [[ -s "${E2E_TUNNEL_STATE_DIR}/probe.err" ]] &&
       state+=" ($(tr '\n' ' ' <"${E2E_TUNNEL_STATE_DIR}/probe.err" | sed 's/ *$//'))"
   elif ((answered)); then
