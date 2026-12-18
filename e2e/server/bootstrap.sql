@@ -2,6 +2,13 @@
 -- applied (up.sh does both). Every id and the API key are fixed test-only values; lib.sh holds the
 -- same workspace id and the plaintext key. Safe to re-run: every insert skips rows that already exist.
 --
+-- Since Formbricks 6.3 contacts, attribute keys and segments live in a contact directory that an
+-- organization owns and a workspace links to. A workspace without one answers 403 "A contact
+-- directory needs to be set up for this workspace" on the contact and attribute-key endpoints, so
+-- the tenant gets one directory (matched by userId, as the SDK journey identifies its user) and the
+-- workspace is linked to it before its default attribute keys exist. The harness therefore needs a
+-- 6.3 or newer server image.
+--
 -- API key fbk_sdk_e2e_qa_fixed_test_secret_not_for_prod_0001:
 --   lookupHash = sha256_hex(secret without "fbk_"), hashedKey = bcrypt(secret, cost 12).
 BEGIN;
@@ -10,23 +17,41 @@ INSERT INTO "Organization" ("id", "created_at", "updated_at", "name")
 VALUES ('clsdkqaorg0000000000000001', now(), now(), 'SDK E2E')
 ON CONFLICT DO NOTHING;
 
-INSERT INTO "Workspace" ("id", "created_at", "updated_at", "name", "organizationId", "config", "recontactDays")
-VALUES ('clsdkqaws00000000000000001', now(), now(), 'SDK E2E', 'clsdkqaorg0000000000000001',
-        '{"channel":"app","industry":null}', 0)
+INSERT INTO "ContactDirectory" ("id", "created_at", "updated_at", "name", "matchingKey", "organizationId")
+VALUES ('clsdkqacdr0000000000000001', now(), now(), 'SDK E2E', 'userId', 'clsdkqaorg0000000000000001')
 ON CONFLICT DO NOTHING;
+
+INSERT INTO "Workspace" ("id", "created_at", "updated_at", "name", "organizationId", "config", "recontactDays", "contactDirectoryId")
+VALUES ('clsdkqaws00000000000000001', now(), now(), 'SDK E2E', 'clsdkqaorg0000000000000001',
+        '{"channel":"app","industry":null}', 0, 'clsdkqacdr0000000000000001')
+ON CONFLICT DO NOTHING;
+
+-- A tenant bootstrapped before the directory existed keeps its workspace row, so link it here too.
+-- (If a 6.2 stack was upgraded in place, the 6.3 migration may already have made a directory called
+-- 'SDK E2E' with matchingKey email; the insert above then skips and that one stays. The journey does
+-- not read the matching key.)
+UPDATE "Workspace" SET "contactDirectoryId" = 'clsdkqacdr0000000000000001'
+WHERE "id" = 'clsdkqaws00000000000000001' AND "contactDirectoryId" IS NULL;
+
+-- Keys an earlier run of this script inserted have no directory, and the ON CONFLICT below would
+-- leave them that way; the server only looks keys up through the directory, so adopt them.
+UPDATE "ContactAttributeKey" SET "directoryId" = 'clsdkqacdr0000000000000001'
+WHERE "workspaceId" = 'clsdkqaws00000000000000001' AND "directoryId" IS NULL;
 
 -- The app's createWorkspace adds a default language and these default attribute keys. userId is
 -- required: setUserId connects the new contact to the userId key and fails with a 500 without it.
+-- Each key belongs to the directory (unique per directory and key); workspaceId only records where
+-- it was created.
 INSERT INTO "Language" ("id", "created_at", "updated_at", "code", "alias", "workspaceId")
 VALUES ('clsdkqalng0000000000000001', now(), now(), 'en-US', NULL, 'clsdkqaws00000000000000001')
 ON CONFLICT DO NOTHING;
 
-INSERT INTO "ContactAttributeKey" ("id", "created_at", "updated_at", "isUnique", "key", "name", "description", "type", "workspaceId") VALUES
-  ('clsdkqacak0000000000000001', now(), now(), true,  'userId',    'User Id',    'The user id of a contact',             'default', 'clsdkqaws00000000000000001'),
-  ('clsdkqacak0000000000000002', now(), now(), true,  'email',     'Email',      'The email of a contact',               'default', 'clsdkqaws00000000000000001'),
-  ('clsdkqacak0000000000000003', now(), now(), false, 'firstName', 'First Name', 'Your contact''s first name',           'default', 'clsdkqaws00000000000000001'),
-  ('clsdkqacak0000000000000004', now(), now(), false, 'lastName',  'Last Name',  'Your contact''s last name',            'default', 'clsdkqaws00000000000000001'),
-  ('clsdkqacak0000000000000005', now(), now(), false, 'language',  'Language',   'The language preference of a contact', 'default', 'clsdkqaws00000000000000001')
+INSERT INTO "ContactAttributeKey" ("id", "created_at", "updated_at", "isUnique", "key", "name", "description", "type", "workspaceId", "directoryId") VALUES
+  ('clsdkqacak0000000000000001', now(), now(), true,  'userId',    'User Id',    'The user id of a contact',             'default', 'clsdkqaws00000000000000001', 'clsdkqacdr0000000000000001'),
+  ('clsdkqacak0000000000000002', now(), now(), true,  'email',     'Email',      'The email of a contact',               'default', 'clsdkqaws00000000000000001', 'clsdkqacdr0000000000000001'),
+  ('clsdkqacak0000000000000003', now(), now(), false, 'firstName', 'First Name', 'Your contact''s first name',           'default', 'clsdkqaws00000000000000001', 'clsdkqacdr0000000000000001'),
+  ('clsdkqacak0000000000000004', now(), now(), false, 'lastName',  'Last Name',  'Your contact''s last name',            'default', 'clsdkqaws00000000000000001', 'clsdkqacdr0000000000000001'),
+  ('clsdkqacak0000000000000005', now(), now(), false, 'language',  'Language',   'The language preference of a contact', 'default', 'clsdkqaws00000000000000001', 'clsdkqacdr0000000000000001')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO "ApiKey" ("id", "label", "hashedKey", "lookupHash", "organizationId")
