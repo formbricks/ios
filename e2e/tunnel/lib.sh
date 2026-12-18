@@ -62,8 +62,16 @@ doh_ipv4() {
   dns_json_ipv4 <<<"${body}" || return 1
 }
 
-# is_ipv4 <value>: succeeds when <value> is a dotted-quad IPv4 address.
-is_ipv4() { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; }
+# is_ipv4 <value>: succeeds when <value> is a dotted-quad IPv4 address with every octet 0-255.
+is_ipv4() {
+  local octet
+  [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+  for octet in ${1//./ }; do ((10#${octet} <= 255)) || return 1; done
+}
+
+# one_line <file>: prints <file> as one line (newlines to spaces, no trailing space), so curl's error
+# text and resolver answers can't start a new log line or a workflow command.
+one_line() { tr '\n\r' '  ' <"$1" | sed 's/ *$//'; }
 
 # kv_get <key> <file>: prints the value of a KEY=value line. Never sources or evaluates the file.
 kv_get() {

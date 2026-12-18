@@ -90,6 +90,37 @@ assert_eq "accepts a dotted-quad address" "$(is_ipv4 104.16.230.132 && echo yes)
 assert_fails "rejects a hostname" is_ipv4 edge.example.net
 assert_fails "rejects an empty value" is_ipv4 ""
 assert_fails "rejects an IPv6 address" is_ipv4 2606:4700::6810:e684
+assert_fails "rejects an octet over 255" is_ipv4 999.1.1.1
+assert_eq "accepts octets with leading zeros up to 255" "$(is_ipv4 010.0.0.255 && echo yes)" "yes"
+
+# --- doh_ipv4 -------------------------------------------------------------------------------------
+# curl is replaced by a function, so these run offline. CURL_BODY is what it prints; CURL_FAIL makes
+# it fail like an unreachable resolver; CURL_URL records the URL it was asked for.
+
+curl() {
+  CURL_URL="${*: -1}"
+  printf '%s\n' "${CURL_URL}" >"${doh_url_file}"
+  [[ -z "${CURL_FAIL:-}" ]] || { echo "curl: (28) Connection timed out" >&2; return 28; }
+  printf '%s' "${CURL_BODY}"
+}
+doh_url_file="$(mktemp)"
+doh_rc() { local rc=0; doh_ipv4 "$@" >/dev/null 2>&1 || rc=$?; echo "${rc}"; }
+
+CURL_BODY='{"Status":0,"Answer":[{"type":1,"data":"104.16.230.132"}]}'
+assert_eq "prints the address of a published name" "$(doh_ipv4 api.trycloudflare.com)" "104.16.230.132"
+assert_eq "returns 0 for a published name" "$(doh_rc api.trycloudflare.com)" "0"
+assert_eq "asks Cloudflare's resolver by default" "$(head -n 1 "${doh_url_file}")" \
+  "https://cloudflare-dns.com/dns-query?name=api.trycloudflare.com&type=A"
+doh_ipv4 api.trycloudflare.com https://dns.google/resolve >/dev/null
+assert_eq "asks the resolver it is given" "$(head -n 1 "${doh_url_file}")" \
+  "https://dns.google/resolve?name=api.trycloudflare.com&type=A"
+CURL_BODY='{"Status":3}'
+assert_eq "returns 1 for a name that is not published" "$(doh_rc zz.trycloudflare.com)" "1"
+CURL_BODY='<html>bad gateway</html>'
+assert_eq "returns 1 for a body that is not a DNS answer" "$(doh_rc zz.trycloudflare.com)" "1"
+assert_eq "returns 2 when the resolver does not answer" "$(CURL_FAIL=1 doh_rc api.trycloudflare.com)" "2"
+unset -f curl
+rm -f "${doh_url_file}"
 
 # --- kv_get ---------------------------------------------------------------------------------------
 

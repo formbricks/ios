@@ -54,8 +54,8 @@ is_https_origin "${url}" || die "cloudflared printed an unexpected URL: ${url}"
 # servers, so the authoritative nameservers can't be asked directly. Instead:
 # 1. Probe /health through Cloudflare's edge by IP (the edge routes by hostname), so this runner never
 #    looks the new name up.
-# 2. Then wait until the name is published, asking Cloudflare's and Google's resolvers over HTTPS,
-#    so the macOS job's first lookup of it succeeds.
+# 2. Then wait until the name is published, asking Cloudflare's and (when it answers) Google's
+#    resolvers over HTTPS, so the macOS job's first lookup of it succeeds.
 # --resolve below pins port 443; parse_tunnel_url never yields a port, so this only guards reuse.
 [[ "${url}" != *:[0-9]* ]] || die "expected a quick tunnel URL without a port: ${url}"
 host="$(origin_host "${url}")"
@@ -68,10 +68,17 @@ reached=0
 while :; do
   if [[ -z "${edge_ip}" ]]; then
     # Any address of api.trycloudflare.com is an edge that serves every trycloudflare.com name.
-    if ip="$(doh_ipv4 api.trycloudflare.com 2>"${err}")" && is_ipv4 "${ip}"; then
+    rc=0
+    ip="$(doh_ipv4 api.trycloudflare.com 2>"${err}")" || rc=$?
+    if ((rc == 0)) && is_ipv4 "${ip}"; then
       edge_ip="${ip}"
+    elif ((rc == 0)); then
+      printf '%s' "${ip}" >"${err}"
+      state="the edge lookup answered with something that is not an IPv4 address ($(one_line "${err}"))"
+    elif ((rc == 1)); then
+      state="cloudflare-dns.com has no IPv4 address for api.trycloudflare.com"
     else
-      state="could not look up the edge (api.trycloudflare.com: ${ip:-$(tr '\n' ' ' <"${err}" | sed 's/ *$//')})"
+      state="could not look up the edge: cloudflare-dns.com did not answer ($(one_line "${err}"))"
     fi
   fi
   if [[ -n "${edge_ip}" ]] && ((!reached)); then
@@ -84,23 +91,29 @@ while :; do
       # The edge answers 530 for a hostname it can't route to a tunnel yet.
       state="the edge at ${edge_ip} answered /health with HTTP ${code}"
     else
-      state="no HTTP response from the edge at ${edge_ip} ($(tr '\n' ' ' <"${err}" | sed 's/ *$//'))"
+      state="no HTTP response from the edge at ${edge_ip} ($(one_line "${err}"))"
+      edge_ip="" # Look the edge up again: the resolver may hand out another address next time.
     fi
   fi
   if ((reached)); then
-    published=1
-    for resolver in https://cloudflare-dns.com/dns-query https://dns.google/resolve; do
+    # Cloudflare's resolver must see the name. Google's, which has to ask the public nameservers, must
+    # too when it answers; a Google outage alone does not fail a tunnel that works.
+    rc=0
+    doh_ipv4 "${host}" >/dev/null 2>"${err}" || rc=$?
+    if ((rc == 1)); then
+      state="the server answers, but cloudflare-dns.com does not resolve ${host} yet"
+    elif ((rc != 0)); then
+      state="the server answers, but cloudflare-dns.com did not answer ($(one_line "${err}"))"
+    else
       rc=0
-      doh_ipv4 "${host}" "${resolver}" >/dev/null 2>"${err}" || rc=$?
-      case "${rc}" in
-        0) continue ;;
-        1) state="the server answers, but ${resolver} does not resolve ${host} yet" ;;
-        *) state="the server answers, but ${resolver} did not answer ($(tr '\n' ' ' <"${err}" | sed 's/ *$//'))" ;;
-      esac
-      published=0
-      break
-    done
-    ((published)) && break
+      doh_ipv4 "${host}" https://dns.google/resolve >/dev/null 2>"${err}" || rc=$?
+      if ((rc == 1)); then
+        state="the server answers, but dns.google does not resolve ${host} yet"
+      else
+        ((rc == 0)) || log "dns.google did not answer ($(one_line "${err}")); going on with cloudflare-dns.com's answer"
+        break
+      fi
+    fi
   fi
   if ((SECONDS >= deadline)); then
     tail -n 50 "${log_file}" >&2
