@@ -91,6 +91,9 @@ assert_fails "rejects a hostname" is_ipv4 edge.example.net
 assert_fails "rejects an empty value" is_ipv4 ""
 assert_fails "rejects an IPv6 address" is_ipv4 2606:4700::6810:e684
 assert_fails "rejects an octet over 255" is_ipv4 999.1.1.1
+assert_fails "rejects 256" is_ipv4 256.0.0.1
+assert_eq "accepts 255 in every octet" "$(is_ipv4 255.255.255.255 && echo yes)" "yes"
+assert_fails "rejects 08 before any arithmetic" is_ipv4 08.0.0.1
 assert_eq "accepts 0 and 255 as octets" "$(is_ipv4 0.0.0.255 && echo yes)" "yes"
 assert_fails "rejects a leading zero, which many tools read as octal" is_ipv4 010.0.0.1
 
@@ -124,6 +127,16 @@ assert_eq "returns 2 for a body that is not a DNS answer" "$(doh_rc zz.trycloudf
 CURL_BODY='{"Status":2}'
 assert_eq "returns 2 for SERVFAIL, which is not 'not published'" "$(doh_rc zz.trycloudflare.com)" "2"
 assert_eq "says why it returned 2" "$(doh_ipv4 zz.trycloudflare.com 2>&1 >/dev/null)" "DNS status 2"
+CURL_BODY=''
+assert_eq "returns 2 for an empty body" "$(doh_rc zz.trycloudflare.com)" "2"
+assert_eq "names an empty body as not a DNS answer" "$(doh_ipv4 zz.trycloudflare.com 2>&1 >/dev/null)" \
+  "the answer is not a DNS-over-HTTPS response"
+CURL_BODY='0'
+assert_eq "returns 2 for a JSON body that is not an object" "$(doh_rc zz.trycloudflare.com)" "2"
+CURL_BODY='{"Status":null}'
+assert_eq "returns 2 for a missing status" "$(doh_rc zz.trycloudflare.com)" "2"
+CURL_BODY=$'{"Status":0}\n{"Status":2}'
+assert_eq "returns 2 for more than one JSON value" "$(doh_rc zz.trycloudflare.com)" "2"
 assert_eq "returns 2 when the resolver does not answer" "$(CURL_FAIL=1 doh_rc api.trycloudflare.com)" "2"
 unset -f curl
 rm -f "${doh_url_file}"

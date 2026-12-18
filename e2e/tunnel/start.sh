@@ -78,7 +78,7 @@ while :; do
     elif ((rc == 1)); then
       state="cloudflare-dns.com has no IPv4 address for api.trycloudflare.com"
     else
-      state="could not look up the edge: cloudflare-dns.com did not answer ($(one_line "${err}"))"
+      state="could not look up the edge: cloudflare-dns.com gave no usable answer ($(one_line "${err}"))"
     fi
   fi
   if [[ -n "${edge_ip}" ]] && ((!reached)); then
@@ -103,14 +103,14 @@ while :; do
     if ((rc == 1)); then
       state="the server answers, but cloudflare-dns.com does not resolve ${host} yet"
     elif ((rc != 0)); then
-      state="the server answers, but cloudflare-dns.com did not answer ($(one_line "${err}"))"
+      state="the server answers, but cloudflare-dns.com gave no usable answer ($(one_line "${err}"))"
     else
       rc=0
       doh_ipv4 "${host}" https://dns.google/resolve >/dev/null 2>"${err}" || rc=$?
       if ((rc == 1)); then
         state="the server answers, but dns.google does not resolve ${host} yet"
       else
-        ((rc == 0)) || log "dns.google did not answer ($(one_line "${err}")); going on with cloudflare-dns.com's answer"
+        ((rc == 0)) || log "dns.google gave no usable answer ($(one_line "${err}")); going on with cloudflare-dns.com's answer"
         break
       fi
     fi
