@@ -91,7 +91,8 @@ assert_fails "rejects a hostname" is_ipv4 edge.example.net
 assert_fails "rejects an empty value" is_ipv4 ""
 assert_fails "rejects an IPv6 address" is_ipv4 2606:4700::6810:e684
 assert_fails "rejects an octet over 255" is_ipv4 999.1.1.1
-assert_eq "accepts octets with leading zeros up to 255" "$(is_ipv4 010.0.0.255 && echo yes)" "yes"
+assert_eq "accepts 0 and 255 as octets" "$(is_ipv4 0.0.0.255 && echo yes)" "yes"
+assert_fails "rejects a leading zero, which many tools read as octal" is_ipv4 010.0.0.1
 
 # --- doh_ipv4 -------------------------------------------------------------------------------------
 # curl is replaced by a function, so these run offline. CURL_BODY is what it prints; CURL_FAIL makes
@@ -116,8 +117,13 @@ assert_eq "asks the resolver it is given" "$(head -n 1 "${doh_url_file}")" \
   "https://dns.google/resolve?name=api.trycloudflare.com&type=A"
 CURL_BODY='{"Status":3}'
 assert_eq "returns 1 for a name that is not published" "$(doh_rc zz.trycloudflare.com)" "1"
+CURL_BODY='{"Status":0,"Answer":[{"type":5,"data":"edge.example.net."}]}'
+assert_eq "returns 1 for an answer without an A record" "$(doh_rc zz.trycloudflare.com)" "1"
 CURL_BODY='<html>bad gateway</html>'
-assert_eq "returns 1 for a body that is not a DNS answer" "$(doh_rc zz.trycloudflare.com)" "1"
+assert_eq "returns 2 for a body that is not a DNS answer" "$(doh_rc zz.trycloudflare.com)" "2"
+CURL_BODY='{"Status":2}'
+assert_eq "returns 2 for SERVFAIL, which is not 'not published'" "$(doh_rc zz.trycloudflare.com)" "2"
+assert_eq "says why it returned 2" "$(doh_ipv4 zz.trycloudflare.com 2>&1 >/dev/null)" "DNS status 2"
 assert_eq "returns 2 when the resolver does not answer" "$(CURL_FAIL=1 doh_rc api.trycloudflare.com)" "2"
 unset -f curl
 rm -f "${doh_url_file}"
