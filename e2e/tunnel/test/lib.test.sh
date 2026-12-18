@@ -84,6 +84,13 @@ assert_fails "an IPv6-only answer has no IPv4 address" \
   dns_json_ipv4 <<<'{"Status":0,"Answer":[{"type":28,"data":"2606:4700::6810:e684"}]}'
 assert_fails "fails on a body that is not JSON" dns_json_ipv4 <<<'<html>502</html>'
 
+# --- is_ipv4 --------------------------------------------------------------------------------------
+
+assert_eq "accepts a dotted-quad address" "$(is_ipv4 104.16.230.132 && echo yes)" "yes"
+assert_fails "rejects a hostname" is_ipv4 edge.example.net
+assert_fails "rejects an empty value" is_ipv4 ""
+assert_fails "rejects an IPv6 address" is_ipv4 2606:4700::6810:e684
+
 # --- kv_get ---------------------------------------------------------------------------------------
 
 kv_file="$(mktemp)"

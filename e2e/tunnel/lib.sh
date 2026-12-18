@@ -52,12 +52,18 @@ dns_json_ipv4() {
   jq -er '[.Answer[]? | select(.type == 1) | .data][0] // empty'
 }
 
-# doh_ipv4 <host>: resolves <host> through Cloudflare's DNS-over-HTTPS resolver; prints the first IPv4
-# address, or fails. HTTPS is used because GitHub's runners block DNS to outside servers.
+# doh_ipv4 <host> [<resolver URL>]: resolves <host> over DNS-over-HTTPS (default: Cloudflare's
+# resolver) and prints the first IPv4 address. Returns 1 when the name has none, 2 when the resolver
+# did not answer (curl's error is on stderr). HTTPS because GitHub's runners block outside DNS.
 doh_ipv4() {
-  curl -fsS --max-time 10 -H 'accept: application/dns-json' \
-    "https://cloudflare-dns.com/dns-query?name=${1}&type=A" | dns_json_ipv4
+  local body
+  body="$(curl -fsS --max-time 10 -H 'accept: application/dns-json' \
+    "${2:-https://cloudflare-dns.com/dns-query}?name=${1}&type=A")" || return 2
+  dns_json_ipv4 <<<"${body}" || return 1
 }
+
+# is_ipv4 <value>: succeeds when <value> is a dotted-quad IPv4 address.
+is_ipv4() { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; }
 
 # kv_get <key> <file>: prints the value of a KEY=value line. Never sources or evaluates the file.
 kv_get() {

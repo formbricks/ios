@@ -4,7 +4,7 @@
 # macOS job reads) and prints the URL. stop.sh closes the tunnel.
 # Env: FORMBRICKS_URL (default http://localhost:3000), CLOUDFLARED (default cloudflared on PATH),
 #      E2E_TUNNEL_TIMEOUT_SECONDS (default 180, for cloudflared to print the URL),
-#      E2E_TUNNEL_REACH_TIMEOUT_SECONDS (default 600, for the server to answer through the tunnel and
+#      E2E_TUNNEL_REACH_TIMEOUT_SECONDS (default 300, for the server to answer through the tunnel and
 #      the hostname to be published).
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -12,7 +12,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 origin="${FORMBRICKS_URL:-http://localhost:3000}"
 timeout="${E2E_TUNNEL_TIMEOUT_SECONDS:-180}"
-reach_timeout="${E2E_TUNNEL_REACH_TIMEOUT_SECONDS:-600}"
+reach_timeout="${E2E_TUNNEL_REACH_TIMEOUT_SECONDS:-300}"
 log_file="${E2E_TUNNEL_STATE_DIR}/cloudflared.log"
 mkdir -p "${E2E_TUNNEL_STATE_DIR}"
 
@@ -54,35 +54,53 @@ is_https_origin "${url}" || die "cloudflared printed an unexpected URL: ${url}"
 # servers, so the authoritative nameservers can't be asked directly. Instead:
 # 1. Probe /health through Cloudflare's edge by IP (the edge routes by hostname), so this runner never
 #    looks the new name up.
-# 2. Then wait until the name is published, asking Cloudflare's resolver over HTTPS, so the macOS
-#    job's first lookup of it succeeds.
+# 2. Then wait until the name is published, asking Cloudflare's and Google's resolvers over HTTPS,
+#    so the macOS job's first lookup of it succeeds.
 # --resolve below pins port 443; parse_tunnel_url never yields a port, so this only guards reuse.
 [[ "${url}" != *:[0-9]* ]] || die "expected a quick tunnel URL without a port: ${url}"
 host="$(origin_host "${url}")"
-edge_ip="$(doh_ipv4 api.trycloudflare.com)" || die "could not resolve api.trycloudflare.com over DNS-over-HTTPS"
-log "Waiting for ${url}/health (through the edge at ${edge_ip}, then for the name to be published)"
+log "Waiting for ${url}/health (through Cloudflare's edge, then for the name to be published)"
 deadline=$((SECONDS + reach_timeout))
 next_report=$((SECONDS + 30))
+err="${E2E_TUNNEL_STATE_DIR}/probe.err"
+edge_ip=""
 reached=0
 while :; do
-  if ((!reached)); then
+  if [[ -z "${edge_ip}" ]]; then
+    # Any address of api.trycloudflare.com is an edge that serves every trycloudflare.com name.
+    if ip="$(doh_ipv4 api.trycloudflare.com 2>"${err}")" && is_ipv4 "${ip}"; then
+      edge_ip="${ip}"
+    else
+      state="could not look up the edge (api.trycloudflare.com: ${ip:-$(tr '\n' ' ' <"${err}" | sed 's/ *$//')})"
+    fi
+  fi
+  if [[ -n "${edge_ip}" ]] && ((!reached)); then
     code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
-      --resolve "${host}:443:${edge_ip}" "${url}/health" 2>"${E2E_TUNNEL_STATE_DIR}/probe.err")" || true
+      --resolve "${host}:443:${edge_ip}" "${url}/health" 2>"${err}")" || true
     if [[ "${code}" == 2?? ]]; then
       reached=1
-      log "The server answers through the tunnel after $((SECONDS + reach_timeout - deadline))s"
+      log "The server answers through the edge at ${edge_ip} after $((SECONDS + reach_timeout - deadline))s"
     elif [[ "${code}" =~ ^[1-9][0-9]{2}$ ]]; then
       # The edge answers 530 for a hostname it can't route to a tunnel yet.
-      state="the edge answered /health with HTTP ${code}"
+      state="the edge at ${edge_ip} answered /health with HTTP ${code}"
     else
-      state="no HTTP response from the edge"
-      [[ -s "${E2E_TUNNEL_STATE_DIR}/probe.err" ]] &&
-        state+=" ($(tr '\n' ' ' <"${E2E_TUNNEL_STATE_DIR}/probe.err" | sed 's/ *$//'))"
+      state="no HTTP response from the edge at ${edge_ip} ($(tr '\n' ' ' <"${err}" | sed 's/ *$//'))"
     fi
   fi
   if ((reached)); then
-    doh_ipv4 "${host}" >/dev/null && break
-    state="the server answers, but ${host} is not in public DNS yet"
+    published=1
+    for resolver in https://cloudflare-dns.com/dns-query https://dns.google/resolve; do
+      rc=0
+      doh_ipv4 "${host}" "${resolver}" >/dev/null 2>"${err}" || rc=$?
+      case "${rc}" in
+        0) continue ;;
+        1) state="the server answers, but ${resolver} does not resolve ${host} yet" ;;
+        *) state="the server answers, but ${resolver} did not answer ($(tr '\n' ' ' <"${err}" | sed 's/ *$//'))" ;;
+      esac
+      published=0
+      break
+    done
+    ((published)) && break
   fi
   if ((SECONDS >= deadline)); then
     tail -n 50 "${log_file}" >&2
